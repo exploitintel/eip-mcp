@@ -2184,6 +2184,22 @@ def test_an_unfiltered_page_carries_no_language_notice():
     )
 
 
+def test_an_analysis_filtered_page_discloses_unanalysed_exclusion():
+    page = fmt.format_poc_page({"items": [{"public_id": "1"}]}, analysis_filtered=True)
+    assert fmt.ANALYSIS_FILTER_EXCLUDES_UNANALYSED in page
+    assert "not evidence" in page
+    empty = fmt.format_poc_page({"items": []}, analysis_filtered=True)
+    assert fmt.ANALYSIS_FILTER_EXCLUDES_UNANALYSED in empty
+    assert fmt.ANALYSIS_FILTER_EXCLUDES_UNANALYSED not in fmt.format_poc_page(
+        {"items": [{"public_id": "1"}]}
+    )
+    trojan_excluded = fmt.format_poc_page(
+        {"items": [{"public_id": "1"}]}, exclude_trojan_filtered=True
+    )
+    assert fmt.EXCLUDE_TROJAN_RETAINS_UNREVIEWED in trojan_excluded
+    assert fmt.EXCLUDE_TROJAN_RETAINS_UNREVIEWED not in page
+
+
 # `Catalog additions` was the only trend heading naming no period, so a missing
 # current month read identically to a month with zero additions. Its two siblings
 # say "(completed months)" / "(completed quarters)".

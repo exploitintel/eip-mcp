@@ -1931,7 +1931,16 @@ SEARCH_EXCLUDES_REJECTED = (
 )
 
 
-def format_search_page(data: dict[str, Any]) -> str:
+EXPLOIT_POC_FILTER_NOTE = (
+    "An exploit-PoC filter is applied: only vulnerabilities with at least one linked "
+    "PoC whose stored technical classification is `exploit` and whose stored "
+    "backdoor verdict is not `trojan` match. Vulnerabilities whose linked PoCs have "
+    "no stored technical classification yet cannot match and are omitted; linked PoCs "
+    "with `suspicious` or no stored backdoor review remain eligible."
+)
+
+
+def format_search_page(data: dict[str, Any], *, exploit_poc_filtered: bool = False) -> str:
     """Render one page of vulnerability search results, in the order returned."""
     data = _mapping(data)
     items = _objects(data.get("items"))
@@ -1941,6 +1950,8 @@ def format_search_page(data: dict[str, Any]) -> str:
         UNTRUSTED_NOTE,
         "",
     ]
+    if exploit_poc_filtered:
+        lines.extend((EXPLOIT_POC_FILTER_NOTE, ""))
     if not items:
         lines.append("No matching vulnerabilities.")
         # Search excludes rejected and withdrawn records, which `get_vulnerability`
@@ -2084,10 +2095,26 @@ LANGUAGE_FILTER_EXCLUDES_UNRECORDED = (
     "here is not evidence that no such artifact exists; it may only mean the "
     "field is unset for the sources that hold one."
 )
+ANALYSIS_FILTER_EXCLUDES_UNANALYSED = (
+    "A stored-analysis filter is applied, and an artifact missing that pass's stored "
+    "classification or verdict cannot satisfy an exact match - those are excluded "
+    "from this page rather than kept. An absent result here is not evidence that no "
+    "such artifact exists; analysis may still be pending or unresolved."
+)
+EXCLUDE_TROJAN_RETAINS_UNREVIEWED = (
+    "The `exclude_trojan` filter omits only artifacts with a stored `trojan` "
+    "verdict; artifacts with `suspicious` or no stored backdoor review remain "
+    "included."
+)
 
 
 def format_poc_page(
-    data: dict[str, Any], *, date_filtered: bool = False, language_filtered: bool = False
+    data: dict[str, Any],
+    *,
+    date_filtered: bool = False,
+    language_filtered: bool = False,
+    analysis_filtered: bool = False,
+    exclude_trojan_filtered: bool = False,
 ) -> str:
     """Render one page of the PoC catalog, in the order returned.
 
@@ -2118,6 +2145,10 @@ def format_poc_page(
     # "the field is unset for that source" all rendered the same 387 characters.
     if language_filtered:
         lines.extend((LANGUAGE_FILTER_EXCLUDES_UNRECORDED, ""))
+    if analysis_filtered:
+        lines.extend((ANALYSIS_FILTER_EXCLUDES_UNANALYSED, ""))
+    if exclude_trojan_filtered:
+        lines.extend((EXCLUDE_TROJAN_RETAINS_UNREVIEWED, ""))
     if not items:
         lines.append("No matching artifacts.")
         return "\n".join(lines)

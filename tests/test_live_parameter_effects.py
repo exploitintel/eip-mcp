@@ -43,6 +43,8 @@ from eip_mcp_v3.tools import (
     LAB_ANALYSIS,
     LAB_ASSOCIATIONS,
     LAB_KINDS,
+    POC_CLASSIFICATIONS,
+    POC_SAFETIES,
     POC_SOURCES,
     SEVERITIES,
     SORTS,
@@ -687,7 +689,7 @@ async def test_trends_rejects_an_undeclared_value(tools):
 
 
 # ==========================================================================
-# search_vulnerabilities - 16 parameters
+# search_vulnerabilities - 18 parameters
 # ==========================================================================
 
 
@@ -965,6 +967,34 @@ async def test_without_pocs_excludes_linked_pocs(tools):
     assert all(row["poc_count"] == 0 for row in page.structured.data["items"])
 
 
+async def test_with_pocs_and_with_exploit_pocs_require_linked_pocs(tools):
+    with_pocs_page = await tools.search_vulnerabilities(with_pocs=True, limit=5)
+    assert with_pocs_page.structured.data["items"]
+    assert all(row["poc_count"] > 0 for row in with_pocs_page.structured.data["items"])
+
+    exploit_page = await tools.search_vulnerabilities(with_exploit_pocs=True, limit=3)
+    exploit_rows = exploit_page.structured.data["items"]
+    assert exploit_rows
+    expected = await tools._api.get(
+        "/api/v1/vulnerabilities", {"with_exploit_pocs": True, "limit": 3}
+    )
+    assert [row["identifier"] for row in exploit_rows] == [
+        row["identifier"] for row in expected["items"][: len(exploit_rows)]
+    ]
+    for row in exploit_rows:
+        assert row["poc_count"] > 0
+        matched = await tools._api.get(
+            "/api/v1/pocs",
+            {
+                "q": row["identifier"],
+                "classification": "exploit",
+                "safety": "exclude_trojan",
+                "limit": 5,
+            },
+        )
+        assert matched["items"], f"{row['identifier']} lacked a matching exploit PoC"
+
+
 async def test_published_from_bounds_rows_and_cursor_scope(tools):
     baseline = await tools.search_vulnerabilities(limit=20)
     dates = [
@@ -1152,7 +1182,7 @@ async def test_section_limit_is_bounded(tools, bad):
 
 
 # ==========================================================================
-# search_exploits - 9 parameters
+# search_exploits - 12 parameters
 # ==========================================================================
 
 
@@ -1240,6 +1270,8 @@ async def test_exploit_cursor_pages_forward_without_repeating(tools):
         ({"source": "github"}, "source must be one of"),
         ({"catalog_kind": "poc"}, "catalog_kind must be one of"),
         ({"association": "any"}, "association must be one of"),
+        ({"classification": "bogus"}, "classification must be one of"),
+        ({"safety": "safe"}, "safety must be one of"),
         ({"limit": 0}, "limit must be between"),
     ],
 )
@@ -1307,6 +1339,47 @@ async def test_language_holds_on_every_row(tools):
     assert rows, "language=Ruby returned nothing"
     off = {r.get("language") for r in rows if r.get("language") != "Ruby"}
     assert not off, f"language=Ruby returned {off}"
+
+
+@pytest.mark.parametrize("classification", POC_CLASSIFICATIONS)
+async def test_classification_holds_on_every_row(tools, classification):
+    result = await tools.search_exploits(classification=classification, limit=5)
+    rows = result.structured.data["items"]
+    expected = await tools._api.get("/api/v1/pocs", {"classification": classification, "limit": 5})
+    if not expected["items"]:
+        assert not rows
+        pytest.skip(f"no {classification} PoCs in corpus")
+    assert rows
+    assert result.structured.truncated or len(rows) == len(expected["items"])
+    for row in expected["items"]:
+        assert isinstance(row.get("analysis"), dict)
+        assert row["analysis"]["technical"]["classification"] == classification
+    assert [row["artifact_id"] for row in rows] == [
+        row["artifact_id"] for row in expected["items"][: len(rows)]
+    ]
+
+
+@pytest.mark.parametrize("safety", POC_SAFETIES)
+async def test_safety_holds_on_every_row(tools, safety):
+    result = await tools.search_exploits(safety=safety, limit=5)
+    rows = result.structured.data["items"]
+    expected = await tools._api.get("/api/v1/pocs", {"safety": safety, "limit": 5})
+    if not expected["items"]:
+        assert not rows
+        pytest.skip(f"no {safety} PoCs in corpus")
+    assert rows
+    assert result.structured.truncated or len(rows) == len(expected["items"])
+    for row in expected["items"]:
+        analysis = row.get("analysis")
+        if safety == "exclude_trojan":
+            if isinstance(analysis, dict):
+                assert (analysis.get("backdoor_review") or {}).get("verdict") != "trojan"
+        else:
+            assert isinstance(analysis, dict)
+            assert analysis["backdoor_review"]["verdict"] == safety
+    assert [row["artifact_id"] for row in rows] == [
+        row["artifact_id"] for row in expected["items"][: len(rows)]
+    ]
 
 
 # ==========================================================================
