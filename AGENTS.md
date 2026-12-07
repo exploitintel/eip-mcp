@@ -234,6 +234,7 @@ that become stale as the API and tool surface evolve.
 Never commit secrets or concrete host details. `EIP_API_BASE_URL` overrides the
 public default in `config.py` and belongs in the environment.
 
-Use a short-lived `agent/*` branch and a pull request for behavioral changes. Run
-the quality suite in `CONTRIBUTING.md` before publishing; CI runs it, plus
-wheel and sdist smoke tests.
+Follow the workspace `AGENTS.md` branching, self-review, pull-request, and
+deployment rules (`feat/`, `fix/`, `chore/`, or `docs/` topic branches; never
+commit directly to `main`). Run the quality suite in `CONTRIBUTING.md` before
+opening a PR; CI runs it, plus wheel and sdist smoke tests.
