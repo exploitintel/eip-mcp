@@ -281,3 +281,22 @@ def test_stix_formatter_discloses_that_a_capped_json_excerpt_may_not_parse(monke
     assert "truncated excerpt, not a complete bundle" in rendered
     assert "may not parse" in rendered
     assert "structured result reports its own truncation state" in rendered
+
+
+def test_lab_page_discloses_analysis_and_exclude_malicious_filter_boundaries():
+    from eip_mcp_v3.format_labs import (
+        EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED,
+        LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED,
+    )
+
+    default_page = format_lab_page({"items": []})
+    assert LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED not in default_page
+    assert EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED not in default_page
+
+    analysis_page = format_lab_page({"items": []}, analysis_filtered=True)
+    assert LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED in analysis_page
+    assert EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED not in analysis_page
+
+    exclude_page = format_lab_page({"items": []}, exclude_malicious_filtered=True)
+    assert EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED in exclude_page
+    assert LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED not in exclude_page

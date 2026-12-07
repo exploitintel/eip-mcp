@@ -188,6 +188,8 @@ POC_CLASSIFICATIONS = ("exploit", "scanner", "writeup", "stub")
 POC_SAFETIES = ("exclude_trojan", "suspicious", "trojan")
 LAB_ASSOCIATIONS = ASSOCIATIONS
 LAB_ANALYSIS = ("all", "available", "pending")
+LAB_CLASSIFICATIONS = ("vulnerability_lab", "not_vulnerability_lab", "uncertain")
+LAB_SAFETIES = ("exclude_malicious", "suspicious", "malicious")
 AUTHOR_PUBLIC_ID_MAX = 9_000_000_000_000_000
 CATALOG_KINDS = (
     "exploitdb-exploit",
@@ -375,6 +377,8 @@ class EipTools:
         kind: str = "all",
         association: str = "all",
         analysis: str = "all",
+        classification: str | None = None,
+        safety: str | None = None,
         include_analysis: bool = False,
         limit: int = 25,
         cursor: str | None = None,
@@ -386,18 +390,35 @@ class EipTools:
             f"association must be one of: {', '.join(LAB_ASSOCIATIONS)}",
         )
         _require(analysis in LAB_ANALYSIS, f"analysis must be one of: {', '.join(LAB_ANALYSIS)}")
+        if classification is not None:
+            _require(
+                classification in LAB_CLASSIFICATIONS,
+                f"classification must be one of: {', '.join(LAB_CLASSIFICATIONS)}",
+            )
+        if safety is not None:
+            _require(
+                safety in LAB_SAFETIES,
+                f"safety must be one of: {', '.join(LAB_SAFETIES)}",
+            )
         params = {
             "q": (query or "").strip() or None,
             "kind": kind,
             "association": association,
             "analysis": analysis,
+            "classification": classification,
+            "safety": safety,
             "limit": limit,
             "cursor": _clean_cursor(cursor),
         }
         data = await self._api.get("/api/v1/labs", params)
         structured = data if include_analysis else omit_item_field(data, "analysis")
         return self._cap(
-            format_lab_page(data, include_analysis=include_analysis),
+            format_lab_page(
+                data,
+                include_analysis=include_analysis,
+                analysis_filtered=bool(classification or safety in {"suspicious", "malicious"}),
+                exclude_malicious_filtered=safety == "exclude_malicious",
+            ),
             _PAGE_LIMIT_HINT,
             kind="lab_page",
             payload=structured,

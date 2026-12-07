@@ -366,6 +366,8 @@ async def test_every_declared_parameter_has_an_effect_test(server):
             "kind",
             "association",
             "analysis",
+            "classification",
+            "safety",
             "include_analysis",
             "limit",
             "cursor",
@@ -400,7 +402,7 @@ async def test_every_declared_parameter_has_an_effect_test(server):
             f"{tool}: declared {sorted(params)} but the effect suite claims "
             f"{sorted(exercised[tool])}"
         )
-    assert sum(len(p) for p in declared.values()) == 76
+    assert sum(len(p) for p in declared.values()) == 78
 
 
 def _keywords_passed_to_tools(path: Path) -> set[str]:

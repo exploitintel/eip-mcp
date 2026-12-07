@@ -103,6 +103,37 @@ async def test_lab_structured_data_only_includes_analysis_when_requested():
     assert expanded.structured.data["items"][0]["analysis"] == page["items"][0]["analysis"]
 
 
+async def test_search_labs_validates_and_forwards_classification_and_safety():
+    from eip_mcp_v3.format_labs import (
+        EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED,
+        LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED,
+    )
+
+    for kwargs, expect_analysis_note, expect_exclude_note in (
+        ({}, False, False),
+        ({"classification": "vulnerability_lab"}, True, False),
+        ({"safety": "suspicious"}, True, False),
+        ({"safety": "malicious"}, True, False),
+        ({"safety": "exclude_malicious"}, False, True),
+        ({"classification": "vulnerability_lab", "safety": "exclude_malicious"}, True, True),
+    ):
+        tools, seen = recording_tools_for({"/api/v1/labs": {"items": []}})
+        rendered = await tools.search_labs(**kwargs, limit=5)
+        for key, value in kwargs.items():
+            assert seen[0].url.params[key] == value
+        for omitted in {"classification", "safety"} - set(kwargs):
+            assert omitted not in seen[0].url.params
+        assert (LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED in rendered) is expect_analysis_note
+        assert (EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED in rendered) is expect_exclude_note
+
+    tools, seen = recording_tools_for({"/api/v1/labs": {"items": []}})
+    with pytest.raises(ValueError, match="classification must be one of"):
+        await tools.search_labs(classification="bogus")
+    with pytest.raises(ValueError, match="safety must be one of"):
+        await tools.search_labs(safety="safe")
+    assert seen == []
+
+
 async def test_get_vulnerability_rejects_bad_identifier():
     tools = tools_for({})
     with pytest.raises(ValueError, match="identifier"):
@@ -998,6 +1029,8 @@ BOUNDARY_CASES = [
     ("catalog kind off enum", _call("search_exploits", catalog_kind="repository"), False),
     ("classification off enum", _call("search_exploits", classification="bogus"), False),
     ("safety off enum", _call("search_exploits", safety="safe"), False),
+    ("lab classification off enum", _call("search_labs", classification="bogus"), False),
+    ("lab safety off enum", _call("search_labs", safety="safe"), False),
     ("code source off enum", _call("search_exploit_code", query="ab", source="github"), False),
     ("sort off enum", _call("search_vulnerabilities", sort="stars"), False),
     ("severity off enum", _call("search_vulnerabilities", severity=["SEVERE"]), False),
@@ -1034,6 +1067,8 @@ ACCEPTED_ENUMS = [
     ("search_exploits", "catalog_kind", tools_module.CATALOG_KINDS),
     ("search_exploits", "classification", tools_module.POC_CLASSIFICATIONS),
     ("search_exploits", "safety", tools_module.POC_SAFETIES),
+    ("search_labs", "classification", tools_module.LAB_CLASSIFICATIONS),
+    ("search_labs", "safety", tools_module.LAB_SAFETIES),
     ("search_vulnerabilities", "sort", tools_module.SORTS),
     ("get_corpus_statistics", "trends", tools_module.TREND_SERIES),
 ]

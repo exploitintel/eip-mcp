@@ -42,7 +42,9 @@ from eip_mcp_v3.tools import (
     CATALOG_KINDS,
     LAB_ANALYSIS,
     LAB_ASSOCIATIONS,
+    LAB_CLASSIFICATIONS,
     LAB_KINDS,
+    LAB_SAFETIES,
     POC_CLASSIFICATIONS,
     POC_SAFETIES,
     POC_SOURCES,
@@ -655,6 +657,55 @@ async def test_lab_analysis_filter_and_include_analysis_take_effect(tools, analy
         assert any(row["analysis"] for row in lab_rows(expanded))
     elif analysis == "pending":
         assert all(not row["analysis"] for row in rows)
+
+
+@pytest.mark.parametrize("classification", LAB_CLASSIFICATIONS)
+async def test_lab_classification_filter_holds_on_every_result(tools, classification):
+    result = await tools.search_labs(
+        classification=classification,
+        include_analysis=True,
+        limit=5,
+    )
+    rows = result.structured.data["items"]
+    expected = await tools._api.get("/api/v1/labs", {"classification": classification, "limit": 5})
+    if not expected["items"]:
+        assert not rows
+        pytest.skip(f"no {classification} labs in corpus")
+    assert rows
+    assert result.structured.truncated or len(rows) == len(expected["items"])
+    for row in expected["items"]:
+        assert isinstance(row.get("analysis"), dict)
+        assert row["analysis"]["lab_assessment"]["classification"] == classification
+    assert [row["public_id"] for row in rows] == [
+        row["public_id"] for row in expected["items"][: len(rows)]
+    ]
+
+
+@pytest.mark.parametrize("safety", LAB_SAFETIES)
+async def test_lab_safety_filter_holds_on_every_result(tools, safety):
+    result = await tools.search_labs(
+        safety=safety,
+        include_analysis=True,
+        limit=5,
+    )
+    rows = result.structured.data["items"]
+    expected = await tools._api.get("/api/v1/labs", {"safety": safety, "limit": 5})
+    if not expected["items"]:
+        assert not rows
+        pytest.skip(f"no {safety} labs in corpus")
+    assert rows
+    assert result.structured.truncated or len(rows) == len(expected["items"])
+    for row in expected["items"]:
+        analysis = row.get("analysis")
+        if safety == "exclude_malicious":
+            if isinstance(analysis, dict):
+                assert analysis.get("safety_verdict") != "malicious"
+        else:
+            assert isinstance(analysis, dict)
+            assert analysis["safety_verdict"] == safety
+    assert [row["public_id"] for row in rows] == [
+        row["public_id"] for row in expected["items"][: len(rows)]
+    ]
 
 
 # ==========================================================================
