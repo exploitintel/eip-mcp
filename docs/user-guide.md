@@ -93,7 +93,7 @@ HTTP-transport settings are documented separately in the
 |---|---|
 | `get_corpus_readiness` | Corpus freshness, policy revision, checkpoint, build time, and code-search readiness |
 | `get_corpus_statistics` | Corpus totals and an optional pre-aggregated trend series |
-| `search_vulnerabilities` | Full-text vulnerability search with severity, CWE, product, package, exploitation, artifact, inclusive `published_from` (ISO 8601 with timezone), `without_pocs` (zero EIP-linked PoCs), sort, and cursor controls |
+| `search_vulnerabilities` | Full-text vulnerability search with severity, CWE, product, package, exploitation, artifact, `with_pocs`, `with_exploit_pocs`, `without_pocs`, inclusive `published_from` (ISO 8601 with timezone), sort, and cursor controls |
 | `get_vulnerability` | Attributed vulnerability brief returning a default set of bounded sections; `sections` narrows it |
 | `get_vulnerability_stix` | API-owned current STIX 2.1 bundle for one vulnerability |
 | `browse_vendors` | Source-native vendor directory |
@@ -104,17 +104,25 @@ HTTP-transport settings are documented separately in the
 | `get_weakness` | One source-backed official CWE record |
 | `browse_authors` | Source-scoped exploit contributor directory |
 | `get_author` | One source-scoped contributor and contribution counts |
-| `search_exploits` | PoC catalog, including CVE-unlinked artifacts |
+| `search_exploits` | PoC catalog (including CVE-unlinked artifacts) with source, catalog kind, association, stored `classification` (`exploit`, `scanner`, `writeup`, `stub`), stored backdoor-review `safety` (`exclude_trojan`, `suspicious`, `trojan`), language, contributor, and source-date controls |
 | `get_exploit` | Exploit metadata, associations, and stored technical/backdoor analysis |
 | `get_artifact` | Generic artifact metadata and vulnerability links |
 | `search_exploit_code` | Token-term search over eligible readable PoC paths and text |
 | `read_exploit_file` | List files or read one API-verified UTF-8 text file |
 | `search_labs` | Docker/Compose lab discovery with association and analysis controls |
 
-`without_pocs=true` checks the API's linked `poc_count`. Advisory-embedded PoCs
-and writeups remain available as research material and do not exclude a CVE.
-Choose one fixed UTC `published_from` value for a crawl and pass the same value
-with each returned cursor.
+`with_pocs=true` (one or more EIP-linked PoCs) and `without_pocs=true` (zero
+EIP-linked PoCs) check the API's linked `poc_count`. Advisory-embedded PoCs
+and writeups remain available as research material and do not count as linked
+PoCs. `with_exploit_pocs=true` requires at least one linked PoC whose stored
+technical analysis is `exploit` without a `trojan` backdoor verdict, and
+`without_pocs` cannot be combined with `with_pocs` or `with_exploit_pocs`.
+On `search_exploits`, exact `classification` and `safety` (`suspicious`,
+`trojan`) filters match stored analysis and omit unanalysed or pending
+artifacts, whereas `safety="exclude_trojan"` omits only stored `trojan`
+verdicts and retains `suspicious` or unreviewed items. Choose one fixed UTC
+`published_from` value for a crawl and pass the same value with each returned
+cursor.
 
 The server also exports four prompts - `triage-cve`, `hunt-technique`,
 `screen-exploit-safety`, and `corpus-report` - and the

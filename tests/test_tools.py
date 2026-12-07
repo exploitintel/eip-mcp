@@ -317,6 +317,25 @@ async def test_search_sends_mapped_parameters(search_kev):
     assert params["limit"] == "5"
     assert params["cursor"] == cursor
 
+    await tools.search_vulnerabilities(with_pocs=True, with_exploit_pocs=True, limit=5)
+    poc_params = seen[1].url.params
+    assert poc_params["with_pocs"] == "true"
+    assert poc_params["with_exploit_pocs"] == "true"
+
+    with pytest.raises(ValueError, match="without_pocs cannot be combined"):
+        await tools.search_vulnerabilities(without_pocs=True, with_pocs=True)
+    with pytest.raises(ValueError, match="without_pocs cannot be combined"):
+        await tools.search_vulnerabilities(without_pocs=True, with_exploit_pocs=True)
+    assert len(seen) == 2
+
+    poc_tools, poc_seen = recording_tools_for({"/api/v1/pocs": {"items": []}})
+    await poc_tools.search_exploits(classification="exploit", safety="exclude_trojan", limit=4)
+    assert poc_seen[0].url.params["classification"] == "exploit"
+    assert poc_seen[0].url.params["safety"] == "exclude_trojan"
+    await poc_tools.search_exploits(limit=4)
+    assert "classification" not in poc_seen[1].url.params
+    assert "safety" not in poc_seen[1].url.params
+
 
 async def test_vendor_and_product_browse_call_their_exact_api_routes():
     vendors = {
@@ -977,6 +996,8 @@ BOUNDARY_CASES = [
     ("association off enum", _call("search_exploits", association="related"), False),
     ("source off enum", _call("search_exploits", source="github"), False),
     ("catalog kind off enum", _call("search_exploits", catalog_kind="repository"), False),
+    ("classification off enum", _call("search_exploits", classification="bogus"), False),
+    ("safety off enum", _call("search_exploits", safety="safe"), False),
     ("code source off enum", _call("search_exploit_code", query="ab", source="github"), False),
     ("sort off enum", _call("search_vulnerabilities", sort="stars"), False),
     ("severity off enum", _call("search_vulnerabilities", severity=["SEVERE"]), False),
@@ -1011,6 +1032,8 @@ ACCEPTED_ENUMS = [
     ("search_exploits", "association", tools_module.ASSOCIATIONS),
     ("search_exploits", "source", tools_module.POC_SOURCES),
     ("search_exploits", "catalog_kind", tools_module.CATALOG_KINDS),
+    ("search_exploits", "classification", tools_module.POC_CLASSIFICATIONS),
+    ("search_exploits", "safety", tools_module.POC_SAFETIES),
     ("search_vulnerabilities", "sort", tools_module.SORTS),
     ("get_corpus_statistics", "trends", tools_module.TREND_SERIES),
 ]
@@ -1239,6 +1262,38 @@ async def test_the_handler_tells_the_page_whether_a_language_filter_was_applied(
     tools = _bounded_tools()
     page = await tools.search_exploits(**kwargs)
     assert (fmt.LANGUAGE_FILTER_EXCLUDES_UNRECORDED in page) is expected, page[:200]
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected_analysis,expected_exclude_trojan",
+    [
+        ({"classification": "exploit"}, True, False),
+        ({"safety": "trojan"}, True, False),
+        ({"safety": "suspicious"}, True, False),
+        ({"safety": "exclude_trojan"}, False, True),
+        ({"classification": "exploit", "safety": "exclude_trojan"}, True, True),
+        ({}, False, False),
+    ],
+)
+async def test_the_handler_tells_the_page_whether_an_analysis_filter_was_applied(
+    kwargs, expected_analysis, expected_exclude_trojan
+):
+    from eip_mcp_v3 import format as fmt
+
+    tools = _bounded_tools()
+    page = await tools.search_exploits(**kwargs)
+    assert (fmt.ANALYSIS_FILTER_EXCLUDES_UNANALYSED in page) is expected_analysis, page[:300]
+    assert (fmt.EXCLUDE_TROJAN_RETAINS_UNREVIEWED in page) is expected_exclude_trojan, page[:300]
+
+
+async def test_the_handler_tells_search_page_when_with_exploit_pocs_was_applied():
+    from eip_mcp_v3 import format as fmt
+
+    tools = _bounded_tools()
+    filtered = await tools.search_vulnerabilities(with_exploit_pocs=True)
+    unfiltered = await tools.search_vulnerabilities(with_pocs=True)
+    assert fmt.EXPLOIT_POC_FILTER_NOTE in filtered
+    assert fmt.EXPLOIT_POC_FILTER_NOTE not in unfiltered
 
 
 @pytest.mark.parametrize(

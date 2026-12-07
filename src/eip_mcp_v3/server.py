@@ -160,6 +160,14 @@ Association = Annotated[
     Literal["all", "linked", "unlinked"],
     BeforeValidator(_one_of("association", tools.ASSOCIATIONS)),
 ]
+PocClassification = Annotated[
+    Literal["exploit", "scanner", "writeup", "stub"],
+    BeforeValidator(_one_of("classification", tools.POC_CLASSIFICATIONS, optional=True)),
+]
+PocSafety = Annotated[
+    Literal["exclude_trojan", "suspicious", "trojan"],
+    BeforeValidator(_one_of("safety", tools.POC_SAFETIES, optional=True)),
+]
 AuthorSource = Annotated[
     Literal["exploitdb", "metasploit", "github", "gitlab", "generic"],
     BeforeValidator(_one_of("source_scope", tools.AUTHOR_SOURCES, optional=True)),
@@ -440,6 +448,9 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             "Search vulnerabilities by full-text query and filters: severity "
             "(CRITICAL, HIGH, MEDIUM, LOW, NONE; case-insensitive), cwe, "
             "exact vendor, exact product, cisa_kev, ransomware, nuclei, with_artifacts, "
+            "with_pocs (one or more EIP-linked PoCs), with_exploit_pocs (one or more "
+            "linked PoCs whose stored technical analysis is exploit without a trojan "
+            "backdoor verdict), "
             "without_pocs (zero EIP-linked PoCs), and published_from (inclusive ISO "
             "8601 timestamp with timezone). Advisory-embedded PoCs and writeups do "
             "not count as linked PoCs. "
@@ -467,6 +478,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
         ransomware: _flag("ransomware") = False,
         nuclei: _flag("nuclei") = False,
         with_artifacts: _flag("with_artifacts") = False,
+        with_pocs: _flag("with_pocs") = False,
+        with_exploit_pocs: _flag("with_exploit_pocs") = False,
         without_pocs: _flag("without_pocs") = False,
         published_from: _text("published_from") = None,
         sort: Sort = "published",
@@ -485,6 +498,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             ransomware=ransomware,
             nuclei=nuclei,
             with_artifacts=with_artifacts,
+            with_pocs=with_pocs,
+            with_exploit_pocs=with_exploit_pocs,
             without_pocs=without_pocs,
             published_from=published_from,
             sort=sort,
@@ -756,7 +771,10 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
         description=(
             "Browse the PoC artifact catalog, including artifacts linked to no CVE. "
             "Filters: source (exploitdb, metasploit, repository-inventory), "
-            "catalog_kind, association (all/linked/unlinked), language, author_id, "
+            "catalog_kind, association (all/linked/unlinked), classification "
+            "(exploit, scanner, writeup, stub), safety (exclude_trojan omits only "
+            "stored trojan verdicts and retains unreviewed or suspicious items; "
+            "suspicious; trojan), language, author_id, "
             "and source-date "
             "range. query is a substring match over title, native id, url, author, "
             "owner and the EDB-<id> form, plus an exact case-insensitive match against "
@@ -775,6 +793,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
         source: PocSource | None = None,
         catalog_kind: CatalogKind | None = None,
         association: Association = "all",
+        classification: PocClassification | None = None,
+        safety: PocSafety | None = None,
         language: _text("language") = None,
         source_date_from: _text("source_date_from") = None,
         source_date_to: _text("source_date_to") = None,
@@ -787,6 +807,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             source=source,
             catalog_kind=catalog_kind,
             association=association,
+            classification=classification,
+            safety=safety,
             language=language,
             source_date_from=source_date_from,
             source_date_to=source_date_to,

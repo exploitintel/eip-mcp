@@ -342,6 +342,8 @@ async def test_every_declared_parameter_has_an_effect_test(server):
             "ecosystem",
             "package",
             "with_artifacts",
+            "with_pocs",
+            "with_exploit_pocs",
             "without_pocs",
             "published_from",
             "sort",
@@ -373,6 +375,8 @@ async def test_every_declared_parameter_has_an_effect_test(server):
             "source",
             "catalog_kind",
             "association",
+            "classification",
+            "safety",
             "language",
             "source_date_from",
             "source_date_to",
@@ -396,7 +400,7 @@ async def test_every_declared_parameter_has_an_effect_test(server):
             f"{tool}: declared {sorted(params)} but the effect suite claims "
             f"{sorted(exercised[tool])}"
         )
-    assert sum(len(p) for p in declared.values()) == 72
+    assert sum(len(p) for p in declared.values()) == 76
 
 
 def _keywords_passed_to_tools(path: Path) -> set[str]:

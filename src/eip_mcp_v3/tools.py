@@ -184,6 +184,8 @@ AUTHOR_SOURCES = ("exploitdb", "metasploit", "github", "gitlab", "generic")
 AUTHOR_ROLES = ("author", "owner")
 LAB_KINDS = ("all", "compose", "dockerfile")
 ASSOCIATIONS = ("all", "linked", "unlinked")
+POC_CLASSIFICATIONS = ("exploit", "scanner", "writeup", "stub")
+POC_SAFETIES = ("exclude_trojan", "suspicious", "trojan")
 LAB_ASSOCIATIONS = ASSOCIATIONS
 LAB_ANALYSIS = ("all", "available", "pending")
 AUTHOR_PUBLIC_ID_MAX = 9_000_000_000_000_000
@@ -414,6 +416,8 @@ class EipTools:
         ransomware: bool = False,
         nuclei: bool = False,
         with_artifacts: bool = False,
+        with_pocs: bool = False,
+        with_exploit_pocs: bool = False,
         without_pocs: bool = False,
         published_from: str | None = None,
         sort: str = "published",
@@ -439,6 +443,10 @@ class EipTools:
             not normalized_package or bool(normalized_ecosystem),
             "package requires ecosystem",
         )
+        _require(
+            not (without_pocs and (with_pocs or with_exploit_pocs)),
+            "without_pocs cannot be combined with with_pocs or with_exploit_pocs",
+        )
         params: dict[str, Any] = {
             "q": (query or "").strip() or None,
             "severity": [s.upper() for s in (severity or [])],
@@ -451,6 +459,8 @@ class EipTools:
             "ransomware": ransomware,
             "nuclei": nuclei,
             "with_artifacts": with_artifacts,
+            "with_pocs": with_pocs,
+            "with_exploit_pocs": with_exploit_pocs,
             "without_pocs": without_pocs,
             "published_from": (published_from or "").strip() or None,
             "sort": sort,
@@ -461,7 +471,7 @@ class EipTools:
         }
         data = await self._api.get("/api/v1/vulnerabilities", params)
         return self._cap(
-            fmt.format_search_page(data),
+            fmt.format_search_page(data, exploit_poc_filtered=with_exploit_pocs),
             _PAGE_LIMIT_HINT,
             kind="vulnerability_page",
             payload=data,
@@ -634,6 +644,8 @@ class EipTools:
         source: str | None = None,
         catalog_kind: str | None = None,
         association: str = "all",
+        classification: str | None = None,
+        safety: str | None = None,
         language: str | None = None,
         source_date_from: str | None = None,
         source_date_to: str | None = None,
@@ -653,6 +665,16 @@ class EipTools:
                 catalog_kind in CATALOG_KINDS,
                 f"catalog_kind must be one of: {', '.join(CATALOG_KINDS)}",
             )
+        if classification is not None:
+            _require(
+                classification in POC_CLASSIFICATIONS,
+                f"classification must be one of: {', '.join(POC_CLASSIFICATIONS)}",
+            )
+        if safety is not None:
+            _require(
+                safety in POC_SAFETIES,
+                f"safety must be one of: {', '.join(POC_SAFETIES)}",
+            )
         if author_id is not None:
             _require(
                 not isinstance(author_id, bool) and 1 <= author_id <= AUTHOR_PUBLIC_ID_MAX,
@@ -663,6 +685,8 @@ class EipTools:
             "source": source,
             "catalog_kind": catalog_kind,
             "association": association,
+            "classification": classification,
+            "safety": safety,
             "language": language,
             "source_date_from": source_date_from,
             "source_date_to": source_date_to,
@@ -680,6 +704,8 @@ class EipTools:
                 # the query removed without saying so.
                 date_filtered=bool(source_date_from or source_date_to),
                 language_filtered=bool(language),
+                analysis_filtered=bool(classification or safety in {"suspicious", "trojan"}),
+                exclude_trojan_filtered=safety == "exclude_trojan",
             ),
             _PAGE_LIMIT_HINT,
             kind="exploit_page",
