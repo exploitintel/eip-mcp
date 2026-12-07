@@ -8,6 +8,15 @@ from .format_common import _cursor_line
 from .text import UNTRUSTED_NOTE, inline, untrusted_block
 
 _SUSPICIOUS_INDICATOR_LIMIT = 8
+LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED = (
+    "Note: exact `classification` and `safety` (`suspicious`, `malicious`) filters "
+    "match stored model analysis only; pending or unanalysed lab units are omitted."
+)
+EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED = (
+    "The `exclude_malicious` filter omits only lab units with a stored `malicious` "
+    "verdict; lab units with other safety verdicts or no stored safety review "
+    "remain included."
+)
 
 
 def _items(value: Any) -> list[dict[str, Any]]:
@@ -104,7 +113,13 @@ def _items_or_scalars(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def format_lab_page(data: dict[str, Any], *, include_analysis: bool = False) -> str:
+def format_lab_page(
+    data: dict[str, Any],
+    *,
+    include_analysis: bool = False,
+    analysis_filtered: bool = False,
+    exclude_malicious_filtered: bool = False,
+) -> str:
     """Render one API-ordered page from the first-class lab catalog."""
     items = _items(data.get("items"))
     statistics = data.get("statistics") if isinstance(data.get("statistics"), dict) else {}
@@ -114,6 +129,10 @@ def format_lab_page(data: dict[str, Any], *, include_analysis: bool = False) -> 
         UNTRUSTED_NOTE,
         "",
     ]
+    if analysis_filtered:
+        lines.extend((LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED, ""))
+    if exclude_malicious_filtered:
+        lines.extend((EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED, ""))
     if statistics:
         lines.append(
             "Corpus totals: "

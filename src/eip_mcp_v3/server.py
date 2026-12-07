@@ -188,6 +188,14 @@ LabAnalysis = Annotated[
     Literal["all", "available", "pending"],
     BeforeValidator(_one_of("analysis", tools.LAB_ANALYSIS)),
 ]
+LabClassification = Annotated[
+    Literal["vulnerability_lab", "not_vulnerability_lab", "uncertain"],
+    BeforeValidator(_one_of("classification", tools.LAB_CLASSIFICATIONS, optional=True)),
+]
+LabSafety = Annotated[
+    Literal["exclude_malicious", "suspicious", "malicious"],
+    BeforeValidator(_one_of("safety", tools.LAB_SAFETIES, optional=True)),
+]
 
 
 def _bounded_int(parameter: str, low: int, high: int) -> Any:
@@ -739,8 +747,12 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             "search over lab repository metadata, CVE identifiers, and lab paths; it does "
             "not search vulnerability titles or affected-product metadata. Other filters "
             "match the public API: "
-            "kind (all/compose/dockerfile), association (all/linked/unlinked), and "
-            "analysis (all/available/pending). Set include_analysis to render bounded "
+            "kind (all/compose/dockerfile), association (all/linked/unlinked), "
+            "analysis (all/available/pending), classification (vulnerability_lab, "
+            "not_vulnerability_lab, uncertain), and safety (exclude_malicious omits only "
+            "stored malicious verdicts and retains unreviewed or suspicious items; "
+            "suspicious; malicious). Exact classification and exact safety filters match "
+            "stored analysis and omit pending units. Set include_analysis to render bounded "
             "stored model summaries; model output is interpretation, never proof that "
             "a lab is runnable, vulnerable, or safe. Returns corpus-wide lab statistics "
             "and a query-bound next_cursor."
@@ -752,6 +764,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
         kind: LabKind = "all",
         association: LabAssociation = "all",
         analysis: LabAnalysis = "all",
+        classification: LabClassification | None = None,
+        safety: LabSafety | None = None,
         include_analysis: _flag("include_analysis") = False,
         limit: PageLimit = 25,
         cursor: _text("cursor") = None,
@@ -761,6 +775,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             kind=kind,
             association=association,
             analysis=analysis,
+            classification=classification,
+            safety=safety,
             include_analysis=include_analysis,
             limit=limit,
             cursor=cursor,

@@ -109,7 +109,7 @@ HTTP-transport settings are documented separately in the
 | `get_artifact` | Generic artifact metadata and vulnerability links |
 | `search_exploit_code` | Token-term search over eligible readable PoC paths and text |
 | `read_exploit_file` | List files or read one API-verified UTF-8 text file |
-| `search_labs` | Docker/Compose lab discovery with association and analysis controls |
+| `search_labs` | Docker/Compose lab discovery with kind, association, analysis, stored `classification` (`vulnerability_lab`, `not_vulnerability_lab`, `uncertain`), and stored safety-review `safety` (`exclude_malicious`, `suspicious`, `malicious`) controls |
 
 `with_pocs=true` (one or more EIP-linked PoCs) and `without_pocs=true` (zero
 EIP-linked PoCs) check the API's linked `poc_count`. Advisory-embedded PoCs
@@ -120,7 +120,12 @@ technical analysis is `exploit` without a `trojan` backdoor verdict, and
 On `search_exploits`, exact `classification` and `safety` (`suspicious`,
 `trojan`) filters match stored analysis and omit unanalysed or pending
 artifacts, whereas `safety="exclude_trojan"` omits only stored `trojan`
-verdicts and retains `suspicious` or unreviewed items. Choose one fixed UTC
+verdicts and retains `suspicious` or unreviewed items. On `search_labs`, exact `classification` and `safety` (`suspicious`,
+`malicious`) filters likewise match stored analysis and omit pending units,
+whereas `safety="exclude_malicious"` omits only stored `malicious` verdicts and
+retains units with other safety verdicts or pending review.
+
+Choose one fixed UTC
 `published_from` value for a crawl and pass the same value with each returned
 cursor.
 

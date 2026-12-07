@@ -534,6 +534,8 @@ PASSTHROUGH: dict[str, dict[str, dict]] = {
             "kind": "all",
             "association": "all",
             "analysis": "all",
+            "classification": None,
+            "safety": None,
             "include_analysis": False,
             "limit": 25,
             "cursor": None,
@@ -543,6 +545,8 @@ PASSTHROUGH: dict[str, dict[str, dict]] = {
             "kind": "compose",
             "association": "linked",
             "analysis": "available",
+            "classification": "vulnerability_lab",
+            "safety": "exclude_malicious",
             "include_analysis": True,
             "limit": 7,
             "cursor": "CURSOR-LAB-1",
@@ -680,6 +684,8 @@ SCHEMA_ENUMS = [
     ("search_labs", "kind", tools_module.LAB_KINDS),
     ("search_labs", "association", tools_module.LAB_ASSOCIATIONS),
     ("search_labs", "analysis", tools_module.LAB_ANALYSIS),
+    ("search_labs", "classification", tools_module.LAB_CLASSIFICATIONS),
+    ("search_labs", "safety", tools_module.LAB_SAFETIES),
 ]
 
 
@@ -750,6 +756,8 @@ ENUM_REJECTIONS = [
     ("search_exploits", {"association": None}, "association must be one of"),
     ("browse_authors", {"source_scope": "bogus"}, "source_scope must be one of"),
     ("browse_authors", {"role": "bogus"}, "role must be one of"),
+    ("search_labs", {"classification": "bogus"}, "classification must be one of"),
+    ("search_labs", {"safety": "bogus"}, "safety must be one of"),
 ]
 
 
