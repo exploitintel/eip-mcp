@@ -120,11 +120,12 @@ technical analysis is `exploit` without a `trojan` backdoor verdict, and
 On `search_exploits`, exact `classification` and `safety` (`suspicious`,
 `trojan`) filters match stored analysis and omit unanalysed or pending
 artifacts, whereas `safety="exclude_trojan"` omits only stored `trojan`
-verdicts and retains `suspicious` or unreviewed items. On `search_labs`, exact
-`classification` and `safety` (`suspicious`, `malicious`) filters likewise
-match stored analysis and omit pending units, whereas
-`safety="exclude_malicious"` omits only stored `malicious` verdicts without
-excluding `suspicious`, `insufficient_evidence`, or pending units. Choose one fixed UTC
+verdicts and retains `suspicious` or unreviewed items. On `search_labs`, exact `classification` and `safety` (`suspicious`,
+`malicious`) filters likewise match stored analysis and omit pending units,
+whereas `safety="exclude_malicious"` omits only stored `malicious` verdicts and
+retains units with other safety verdicts or pending review.
+
+Choose one fixed UTC
 `published_from` value for a crawl and pass the same value with each returned
 cursor.
 

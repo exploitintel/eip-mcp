@@ -13,9 +13,9 @@ LAB_ANALYSIS_FILTER_EXCLUDES_UNANALYSED = (
     "match stored model analysis only; pending or unanalysed lab units are omitted."
 )
 EXCLUDE_MALICIOUS_RETAINS_UNREVIEWED = (
-    'Note: `safety="exclude_malicious"` omits only lab units with a stored '
-    "`malicious` verdict; `suspicious`, `insufficient_evidence`, and pending "
-    "unanalysed units are not excluded by this filter."
+    "The `exclude_malicious` filter omits only lab units with a stored `malicious` "
+    "verdict; lab units with other safety verdicts or no stored safety review "
+    "remain included."
 )
 
 
