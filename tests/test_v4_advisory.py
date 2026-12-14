@@ -73,6 +73,22 @@ async def test_attributed_summary_only(research):
     assert "Example text " * 60 not in text and "truncated" in text
 
 
+async def test_brief_maps_available_counts_to_pages_without_displacing_evidence(research):
+    brief, text = await _call(research, include=["summary"])
+    assert "list_evidence" in text and "mode='page'" in text
+    assert "'affected'" in text and "'references'" in text
+    assert "'research' (research_resources)" in text
+    assert "'score_claims' (separate CVSS total)" in text
+    assert "weaknesses, have no evidence page" in text
+    assert "score_claims" not in brief["data"]["available"]
+
+    # This recorded summary fits the smaller ceiling if we omit the optional hint.
+    compact, short = await _call(research, include=["summary"], budget=4250)
+    assert compact["state"] == "ok"
+    assert compact["data"] == brief["data"] and compact["sources"] == brief["sources"]
+    assert "list_evidence" not in short and "Available " in short
+
+
 async def test_signals_inventory_and_lifecycle(research):
     research["exploitation"]["known_ransomware"] = {"observed": False, "provenance": None}
     research["lifecycle"]["items"][0]["data"].update(
@@ -196,6 +212,15 @@ async def test_empty_affected_collection_is_distinct_from_missing(rejected_vuln)
     del rejected_vuln["affected"]
     result, _ = await _call(rejected_vuln, family="affected")
     assert result["state"] == "unavailable"
+
+
+async def test_oversize_single_section_has_no_smaller_selection(research):
+    research["description"]["value"] = "x" * 5_000
+    result, text = await _call(research, budget=4096)
+    assert result["state"] == "too_large" and "fewer sections" in text
+    result, text = await _call(research, include=["summary"], budget=4096)
+    assert result["state"] == "too_large" and "output budget" in text
+    assert "fewer sections" not in text
 
 
 async def test_empty_missing_and_oversized_are_distinct(log4shell, research):

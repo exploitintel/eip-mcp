@@ -65,7 +65,12 @@ class Request(Model):
     @model_validator(mode="before")
     @classmethod
     def _reject_null(cls, value: Any) -> Any:
-        if isinstance(value, dict) and any(item is None for item in value.values()):
+        # Required nulls should reach field validation so their recovery names
+        # the missing value rather than suggesting the caller omit it.
+        if isinstance(value, dict) and any(
+            name in value and value[name] is None and not field.is_required()
+            for name, field in cls.model_fields.items()
+        ):
             raise Invalid("Omit optional parameters instead of passing null.")
         return value
 
@@ -288,6 +293,36 @@ def _text(answer: Answer) -> str:
     return "\n".join(lines)
 
 
+_CHECK_BUDGET = "Check the configured output budget."
+
+
+def _size_recovery(tool: str, applied: dict[str, Any], data: dict[str, Any]) -> str:
+    """Only suggest reductions that are available for this request."""
+    if tool in {"search_advisories", "list_evidence"}:
+        if applied["limit"] == 1 or data["page"]["received"] <= 1:
+            return _CHECK_BUDGET
+        if applied.get("mode") == "prefix":
+            return "Try limit 1. If that also fails, check the output budget."
+        return "Restart without a cursor and with a smaller limit."
+    if tool == "get_statistics" and len(data["points"]) + len(data["gaps"]) > 1:
+        return "Request a shorter interval."
+    if tool == "count_advisories" and applied["group_by"] != "none":
+        return "Omit group_by if a total is enough, or check the configured output budget."
+    if tool == "get_advisory" and len(applied["include"]) > 1:
+        return "Request fewer sections using include."
+    if tool == "resolve_advisories" and len(applied["identifiers"]) > 1:
+        return "Submit fewer identifiers or check the output budget."
+    if tool == "compare_advisories":
+        options = []
+        if len(applied["fields"]) > 1:
+            options.append("fields")
+        if len(applied["identifiers"]) > 2:
+            options.append("identifiers")
+        if options:
+            return f"Request fewer {' or '.join(options)}. Separate calls have separate reads."
+    return _CHECK_BUDGET
+
+
 def bounded(
     tool: str,
     request: Request,
@@ -298,8 +333,7 @@ def bounded(
 ) -> CallToolResult:
     """Size the two channels together. Never cut the finished text or a JSON sub-tree."""
     applied = request.applied()
-    restart = "Restart without a cursor and with a smaller limit."
-    search_recovery = restart
+    recovery = _CHECK_BUDGET
     for answer in answers:
         if not isinstance(answer.data, output):
             raise ValueError("Unexpected result type")
@@ -325,29 +359,11 @@ def bounded(
         wire = _wire(result, _text(answer))
         if len(wire.model_dump_json()) <= limit:
             return wire
-        if "publication_url" in applied and len(data["items"]) <= 1:
-            search_recovery = "Check the configured output budget."
-    evidence_recovery = "One complete result exceeds the output budget."
-    if applied.get("limit", 1) > 1:
-        evidence_recovery = (
-            restart
-            if applied.get("mode") == "page"
-            else "Try limit 1. If that also fails, check the output budget."
-        )
+        recovery = _size_recovery(tool, applied, data)
     return failure(
         tool,
         observed,
         "too_large",
         "The complete answer exceeds the output limit.",
-        {
-            "search_advisories": search_recovery,
-            "get_statistics": "Request a shorter interval.",
-            "count_advisories": "Omit grouping or check the configured output budget.",
-            "list_evidence": evidence_recovery,
-            "get_advisory": "Request fewer sections using include.",
-            "resolve_advisories": "Submit fewer identifiers or check the output budget.",
-            "compare_advisories": (
-                "Request fewer fields or identifiers. Separate calls have separate reads."
-            ),
-        }[tool],
+        recovery,
     )

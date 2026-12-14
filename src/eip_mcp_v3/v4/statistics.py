@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from ..api_client import EipApiClient
 from .result import Answer, Invalid, Model, Omission, Request, Timestamp, span
@@ -35,7 +35,7 @@ class StatisticsRequest(Request):
         }
     )
 
-    measure: Literal["cve_publications"]
+    measure: Literal["cve_publications"] = "cve_publications"
     from_period: Month | None = Field(
         default=None,
         description="Inclusive UTC month start (YYYY-MM-01). Supply both bounds or neither.",
@@ -44,6 +44,13 @@ class StatisticsRequest(Request):
         default=None,
         description="Exclusive UTC month start. Maximum 60 completed months, default 12.",
     )
+
+    @field_validator("from_period", "before_period")
+    @classmethod
+    def calendar_month(cls, value: str) -> str:
+        # The month-start pattern alone permits year zero.
+        date.fromisoformat(value)
+        return value
 
     @model_validator(mode="after")
     def check_window(self) -> Self:

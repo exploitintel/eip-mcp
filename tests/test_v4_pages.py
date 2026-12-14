@@ -79,6 +79,28 @@ async def _call(payload, *, status=200, budget=40_000, **params):
     return result, wire.content[0].text
 
 
+@pytest.mark.parametrize(
+    ("family", "limit", "reason"),
+    [("references", 1, "mcp_limit"), ("affected", 1, "mcp_limit"), ("research", 4, "mcp_budget")],
+)
+async def test_mcp_only_prefix_omissions_lead_to_a_fresh_page(research, family, limit, reason):
+    if family == "research":
+        collection = research["research_resources"]
+        collection.update(items=collection["items"] * 4, total=4)
+    alias = research["identifiers"][-1].lower()
+    args = {"identifier": alias, "family": family}
+    prefix, text = await _call(research, **args, mode="prefix", limit=limit)
+    assert prefix["state"] == "partial" and prefix["data"]["page"]["next_cursor"] is None
+    (omission,) = prefix["omissions"]
+    assert omission["field"] == family and omission["reason"] == reason
+    assert "mode='page', limit=1" in omission["recovery"] and omission["recovery"] in text
+
+    page, _ = await _call(_page(research, family, limit=1), **args, mode="page", limit=1)
+    assert page["state"] == "ok" and page["data"]["page"]["start"] == 1
+    assert page["data"]["items"] == prefix["data"]["items"][:1]
+    assert page["data"]["page"]["next_cursor"] == TOKEN
+
+
 async def test_alias_page_round_trip_keeps_full_citations_and_position(research):
     alias = research["identifiers"][-1].lower()
     args = {"identifier": alias, "family": "references", "mode": "page", "limit": 2}
@@ -233,6 +255,7 @@ async def test_selected_vector_without_score_and_hostile_values_stay_attributed(
     claim["vector"] = "x" * 5000
     result, text = await _call(raw, **args, budget=4096)
     assert result["state"] == "too_large" and TOKEN not in text
+    assert "output budget" in text and "smaller limit" not in text
 
 
 async def test_empty_score_claims_still_require_policy():

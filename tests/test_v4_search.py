@@ -253,7 +253,17 @@ async def test_oversize_page_returns_neither_fragment_nor_cursor():
     assert result["state"] == "too_large"
     assert result["data"] is None and result["sources"] == []
     assert "opaque" not in text and "EX-2" not in text
-    assert "smaller limit" in text
+    assert "smaller limit" not in text and "output budget" in text
+    assert result["issue"]["recovery"] in text
+
+
+async def test_oversized_multirow_search_can_restart_at_a_smaller_limit():
+    rows = [row(f"EX-{i}", "x" * 1_500) for i in range(2)]
+    _, result, text = await call(page(*rows, limit=2), {"limit": 2}, budget=4096)
+    assert result["state"] == "too_large"
+    assert "without a cursor" in text and "smaller limit" in text
+    _, result, _ = await call(page(rows[0], limit=1, cursor="next"), {"limit": 1}, budget=4096)
+    assert result["state"] == "ok" and result["data"]["page"]["next_cursor"] == "next"
 
 
 async def test_title_provider_and_cursor_are_inert_in_markdown():

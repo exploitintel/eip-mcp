@@ -307,6 +307,29 @@ async def test_inconsistent_batch_is_never_a_successful_partial_answer(change, b
     assert result["state"] == "unavailable"
 
 
+@pytest.mark.parametrize(
+    "ids,fields,hint",
+    [
+        (2, 1, "output budget"),
+        (2, 2, "fewer fields"),
+        (3, 1, "fewer identifiers"),
+        (3, 2, "fewer fields or identifiers"),
+    ],
+)
+async def test_oversize_comparison_only_suggests_valid_reductions(batch_cases, ids, fields, hint):
+    raw, args = batch_cases[COMPARE]
+    raw["outcomes"] = raw["outcomes"][:ids]
+    args["identifiers"] = args["identifiers"][:ids]
+    args["fields"] = raw["fields"] = raw["fields"][:fields]
+    for row in raw["rows"]:
+        row["cells"] = row["cells"][:fields]
+    raw["rows"][0]["cells"][0]["value"]["provenance"]["pointer"] = "x" * 5_000
+    result, text = await _call(COMPARE, raw, args, budget=4096)
+    assert result["state"] == "too_large" and hint in text
+    assert ("fields" in text) == (fields > 1)
+    assert ("identifiers" in text) == (ids > 2)
+
+
 @pytest.mark.parametrize("name", [RESOLVE, COMPARE])
 async def test_missing_endpoint_or_oversized_batch_never_yields_a_subset(name, batch_cases):
     raw, args = batch_cases[name]

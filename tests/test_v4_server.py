@@ -41,6 +41,9 @@ async def _catalog(client):
         assert t.annotations.read_only_hint
         assert t.input_schema["additionalProperties"] is False
         assert t.output_schema["properties"]["tool"]["const"] == t.name
+    series = tools[0].input_schema
+    assert "measure" not in series.get("required", [])
+    assert series["properties"]["measure"]["default"] == "cve_publications"
     assert tools[1].input_schema["$defs"]["SearchFilters"]["additionalProperties"] is False
     assert "published_before" in tools[1].input_schema["$defs"]["SearchFilters"]["properties"]
     evidence = tools[3].input_schema
@@ -66,6 +69,122 @@ async def _catalog(client):
         assert "undeclared" not in bad.model_dump_json()
         assert "do not echo" not in bad.model_dump_json()
     return tools
+
+
+@pytest.mark.parametrize(
+    "tool,args,label,hint",
+    [
+        ("search_advisories", {"private-key": "secret"}, "arguments", "filters"),
+        ("search_advisories", {"filters": {"private-key": "secret"}}, "filters", "severity"),
+        ("search_advisories", {"filters": {"severity": "LOW"}}, "filters.severity", '["HIGH"]'),
+        ("search_advisories", {"limit": "10"}, "limit", "1 to 100"),
+        ("get_advisory", {"identifier": None}, "identifier", "advisory identifier"),
+        (
+            "get_advisory",
+            {"identifier": "CVE-2099-0001", "include": None},
+            "arguments",
+            "Omit optional",
+        ),
+        (
+            "count_advisories",
+            {"filters": {"published_from": "2024-01-01T00:00:00Z", "published_before": None}},
+            "filters.published_before",
+            "exclusive end",
+        ),
+        (
+            "search_advisories",
+            {"publication_url": "https://secret@a.test"},
+            "publication_url",
+            "without credentials",
+        ),
+        ("count_advisories", {}, "filters", "published_before"),
+        (
+            "count_advisories",
+            {"filters": {"published_from": "2024-01-01T00:00:00Z"}},
+            "filters.published_before",
+            "exclusive end",
+        ),
+        (
+            "count_advisories",
+            {
+                "filters": {
+                    "published_from": "2024-01-01T00:00:00Z",
+                    "published_before": "2026-01-01T00:00:00Z",
+                }
+            },
+            "arguments",
+            "366 days",
+        ),
+        (
+            "get_advisory",
+            {"identifier": "CVE-2099-0001", "include": ["cvss"]},
+            "include",
+            "assessments",
+        ),
+        (
+            "compare_advisories",
+            {"identifiers": ["a"], "fields": ["cvss"]},
+            "identifiers",
+            "resolve_advisories",
+        ),
+        (
+            "compare_advisories",
+            {"identifiers": ["a", "b"], "fields": ["assessments"]},
+            "fields",
+            "catalogs",
+        ),
+        ("get_statistics", {"measure": "secret"}, "measure", "cve_publications"),
+        ("get_statistics", {"from_period": "secret"}, "from_period", "YYYY-MM-01"),
+        (
+            "get_statistics",
+            {"from_period": "0000-12-01", "before_period": "0001-01-01"},
+            "from_period",
+            "0001 or later",
+        ),
+    ],
+)
+async def test_correction_names_only_known_fields_and_refuses_before_read(tool, args, label, hint):
+    api = AsyncMock(spec=EipApiClient)
+    wire = await server.create_v4_server(SETTINGS, api).call_tool(tool, args)
+    issue = wire.structured_content["issue"]
+    assert wire.is_error and issue["code"] == "invalid"
+    assert label in issue["message"] and hint in issue["recovery"]
+    assert issue["recovery"] in wire.content[0].text
+    assert len(wire.model_dump_json()) < 4096
+    assert "private-key" not in wire.model_dump_json() and "secret" not in wire.model_dump_json()
+    api.get.assert_not_called()
+    api.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "args,hint",
+    [
+        ({"family": "research_resources"}, "reviewed articles"),
+        ({"family": "weaknesses"}, "Weaknesses"),
+        ({"family": "references", "mode": "cursor"}, "mode='page'"),
+        ({"family": "score_claims"}, "mode='page'"),
+        ({"family": "research", "limit": 26}, "1 to 25"),
+    ],
+)
+async def test_evidence_recovery_is_local_and_distinct_from_an_api_rejection(args, hint):
+    api = AsyncMock(spec=EipApiClient)
+    pilot = server.create_v4_server(SETTINGS, api)
+    wire = await pilot.call_tool("list_evidence", {"identifier": "CVE-2099-0001", **args})
+    assert wire.is_error and hint in wire.structured_content["issue"]["recovery"]
+    api.get.assert_not_called()
+
+
+async def test_upstream_rejection_preserves_uncertainty_about_evidence_support():
+    api = AsyncMock(spec=EipApiClient)
+    api.get.side_effect = ApiInvalidRequest("private response")
+    wire = await server.create_v4_server(SETTINGS, api).call_tool(
+        "list_evidence", {"identifier": "CVE-2099-0001", "family": "score_claims", "mode": "page"}
+    )
+    api.get.assert_awaited_once()
+    assert wire.is_error and wire.structured_content["state"] == "invalid"
+    assert wire.structured_content["data"] is None
+    assert "API support" in wire.structured_content["issue"]["recovery"]
+    assert "private response" not in wire.model_dump_json()
 
 
 async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
