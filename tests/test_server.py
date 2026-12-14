@@ -3,6 +3,7 @@ import inspect
 from importlib.metadata import version
 
 import pytest
+from mcp import Client
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import LATEST_PROTOCOL_VERSION
@@ -12,6 +13,13 @@ from eip_mcp_v3 import format as fmt
 from eip_mcp_v3 import tools as tools_module
 from eip_mcp_v3.api_client import EipApiClient
 from eip_mcp_v3.config import Settings
+from eip_mcp_v3.errors import (
+    ApiError,
+    ApiInvalidRequest,
+    ApiNotFound,
+    ApiResponseTooLarge,
+    ApiUnavailable,
+)
 from eip_mcp_v3.server import CACHE_HINTS, TOOL_ORDER, create_mcp_server
 from eip_mcp_v3.structured import RenderedText, StructuredResult
 from eip_mcp_v3.tools import EipTools
@@ -1050,7 +1058,7 @@ def test_a_failed_construction_closes_the_client_it_created(monkeypatch):
         return client
 
     monkeypatch.setattr("eip_mcp_v3.server.EipApiClient", _capture)
-    monkeypatch.setattr("eip_mcp_v3.server.MCPServer", _explode)
+    monkeypatch.setattr("eip_mcp_v3.server._V3Server", _explode)
 
     with pytest.raises(RuntimeError, match="server construction failed"):
         create_mcp_server(SETTINGS)
@@ -1062,7 +1070,7 @@ def test_a_failed_construction_closes_the_client_it_created(monkeypatch):
 def test_a_failed_construction_leaves_a_caller_supplied_client_open(monkeypatch):
     """Same rule as the lifespan: never close a pool the caller still holds."""
     client = EipApiClient(SETTINGS)
-    monkeypatch.setattr("eip_mcp_v3.server.MCPServer", _explode)
+    monkeypatch.setattr("eip_mcp_v3.server._V3Server", _explode)
 
     with pytest.raises(RuntimeError, match="server construction failed"):
         create_mcp_server(SETTINGS, EipTools(client, SETTINGS))
@@ -1071,7 +1079,7 @@ def test_a_failed_construction_leaves_a_caller_supplied_client_open(monkeypatch)
     asyncio.run(client.aclose())
 
 
-async def test_a_failing_tool_surfaces_only_the_exception_message():
+async def test_a_deliberate_refusal_surfaces_only_the_exception_message():
     """A token lives as a frame local inside tools.py for the file-reading path.
 
     `MCPServer._handle_call_tool` puts `str(exc)` on the wire and nothing else, so
@@ -1083,7 +1091,7 @@ async def test_a_failing_tool_surfaces_only_the_exception_message():
     class Failing(_StubTools):
         async def get_exploit(self, artifact_id) -> str:
             live_token = secret  # noqa: F841 - the point is that it is a frame local
-            raise ValueError("artifact_id must be an artifact identifier")
+            raise tools_module.RejectedArgument("artifact_id must be an artifact identifier")
 
     server = create_mcp_server(SETTINGS, Failing())
     with pytest.raises(ToolError) as caught:
@@ -1093,6 +1101,51 @@ async def test_a_failing_tool_surfaces_only_the_exception_message():
     assert "artifact_id must be an artifact identifier" in rendered
     assert secret not in rendered
     assert "Traceback" not in rendered and "live_token" not in rendered
+
+
+async def test_only_direct_eip_refusals_survive_sdk_masking():
+    class Failing(_StubTools):
+        async def get_corpus_readiness(self):
+            # A crash wrapping a refusal must not be mistaken for a refusal.
+            raise ValueError("internal detail") from tools_module.RejectedArgument("nested detail")
+
+    server = create_mcp_server(SETTINGS, Failing())
+    async with Client(server, raise_exceptions=False) as client:
+        rejected = await client.call_tool("search_vulnerabilities", {"limit": True})
+        assert rejected.is_error and "limit must be a whole number" in rejected.content[0].text
+        failed = await client.call_tool("get_corpus_readiness", {})
+        assert failed.is_error
+        assert failed.content[0].text == "Error executing tool get_corpus_readiness"
+        assert "detail" not in failed.model_dump_json()
+        valid = await client.call_tool("search_vulnerabilities", {"limit": "25.0"})
+        assert not valid.is_error
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (ApiNotFound("private"), "404 (not found). Check the API route or identifier"),
+        (ApiInvalidRequest("cursor private"), "next_cursor"),
+        (ApiInvalidRequest("private"), "Check the supplied values"),
+        (ApiResponseTooLarge("private"), "input size limit"),
+        (ApiUnavailable("private"), "Retry later"),
+        (ApiError("private"), "could not complete"),
+    ],
+)
+async def test_expected_api_errors_keep_recovery_without_echoing_upstream_details(
+    error, expected, caplog
+):
+    class Failing(_StubTools):
+        async def search_vulnerabilities(self, **kwargs):
+            raise error
+
+    server = create_mcp_server(SETTINGS, Failing())
+    async with Client(server, raise_exceptions=False) as client:
+        result = await client.call_tool("search_vulnerabilities", {})
+    assert result.is_error and expected in result.content[0].text
+    if type(error) is ApiUnavailable:
+        assert SETTINGS.api_base_url in result.content[0].text
+    assert "private" not in result.model_dump_json() and "private" not in caplog.text
 
 
 async def test_usage_guide_resource_serves_the_guide():

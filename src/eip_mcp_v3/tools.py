@@ -238,9 +238,13 @@ def _bound_message(message: str) -> str:
     return message[:_MESSAGE_LIMIT].rstrip() + f"… [truncated at {_MESSAGE_LIMIT} chars]"
 
 
+class RejectedArgument(ValueError):
+    """A bounded, caller-facing refusal from an EIP tool handler."""
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
-        raise ValueError(_bound_message(message))
+        raise RejectedArgument(_bound_message(message))
 
 
 def _clean_cursor(cursor: str | None) -> str | None:

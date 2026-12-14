@@ -541,8 +541,11 @@ configuration.
 ### The API cannot be reached
 
 Run `get_corpus_readiness` to distinguish a service problem from a valid empty
-result. Connection errors identify the configured API origin without
-including access tokens.
+result. V3 connection errors identify the configured API origin. The server
+keeps upstream error details and transport exceptions private. Local argument
+checks name the parameter to correct. An API rejection may only ask you to
+check the supplied values. Unexpected failures give only the tool name.
+For v4, follow the recovery guidance in `issue`.
 
 Readiness compares the code index with the API's code-search catalog checkpoint.
 The broader corpus checkpoint can advance after enrichment without changing code
