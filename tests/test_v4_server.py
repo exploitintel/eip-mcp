@@ -34,6 +34,7 @@ async def _catalog(client):
         assert t.input_schema["additionalProperties"] is False
         assert t.output_schema["properties"]["tool"]["const"] == t.name
     assert tools[1].input_schema["$defs"]["SearchFilters"]["additionalProperties"] is False
+    assert "affected" in tools[3].input_schema["properties"]["family"]["enum"]
     encoded = json.dumps(
         [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in tools],
         sort_keys=True,
@@ -180,6 +181,7 @@ async def test_read_failure_is_bounded_and_never_echoes_the_exception(exception,
     "data,scope",
     [
         ({"items": [{"refs": ["s2"]}]}, {}),
+        ({"family": "affected", "items": [{"refs": ["s2"]}]}, {"family": "affected"}),
         ({"family": "references"}, {"family": "research"}),
         ({"requested": "ID-B"}, {"identifier": "ID-A"}),
         (

@@ -1,14 +1,15 @@
 """Single-read advisory briefs and cited evidence in API order."""
 
+import json
 from collections.abc import Iterable
 from datetime import date
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from ..api_client import EipApiClient
-from ..text import inline
+from ..text import inline, one_line
 from ..tools import _normalize_vulnerability_identifier
 from .result import (
     Answer,
@@ -27,7 +28,7 @@ from .result import (
 )
 
 Group = Literal["summary", "assessments", "signals", "lifecycle", "inventory"]
-Family = Literal["research", "references"]
+Family = Literal["research", "references", "affected"]
 Text = Annotated[str, Field(pattern=r"\S")]
 Count = Annotated[int, Field(ge=0)]
 
@@ -372,7 +373,7 @@ def _upstream(field: str, collection: _Collection, represented: int) -> Omission
         represented=represented,
         recovery=(
             "Start a new read with mode='page'."
-            if field in ("research", "references")
+            if field in ("research", "references", "affected")
             else "No API continuation is available."
         ),
     )
@@ -468,6 +469,40 @@ class _Reference(Model):
     tags: list[str]
 
 
+class _Affected(Model):
+    vendor: str | None
+    product: str | None
+    ecosystem: str | None
+    package_name: str | None
+    versions: dict[str, JsonValue]
+
+    def lines(self, key: str) -> tuple[str, str]:
+        # These fields belong to one API statement. Never combine adjacent
+        # products, packages, statuses or version schemes.
+        def display(value: str | None) -> str:
+            if value is None:
+                return "absent"
+            if not value or one_line(value, max_len=len(value)) != value:
+                return "see structured content"
+            return span(value)
+
+        identity = ", ".join(
+            f"{field} {display(getattr(self, field))}"
+            for field in ("vendor", "product", "ecosystem", "package_name")
+        )
+        line = f"Affected statement [{key}] - {identity}."
+        if not self.versions:
+            line += " Empty version object."
+            return line, line
+        if "ranges" not in self.versions and "versions" not in self.versions:
+            line += " No ranges or versions keys."
+        # Compact ASCII JSON contains spaces only inside strings. Escape runs
+        # before inline() can collapse distinct custom version spellings.
+        raw = json.dumps(self.versions, ensure_ascii=True, separators=(",", ":"))
+        raw = raw.replace("  ", r"\u0020\u0020")
+        return f"{line} Source fields {span(raw)}", f"{line} Source fields in structured content."
+
+
 class _ResearchSource(Model):
     role: Literal["reference", "research_writeup"]
     url: URL
@@ -543,7 +578,7 @@ class _Research(ReviewedPublication):
 
 
 class _Item(Model):
-    content: _Research | _Reference
+    content: _Research | _Reference | _Affected
     refs: list[str]
 
 
@@ -585,14 +620,22 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
         collection = _EvidencePage.model_validate(raw, extra="ignore")
         collection.check(request)
     else:
-        field = "research_resources" if request.family == "research" else "references"
+        field = "research_resources" if request.family == "research" else request.family
         collection = _Collection.model_validate(_field(raw, field), extra="ignore")
     items: list[_Item] = []
     sources: list[Source] = []
+    compact = lines.copy()
     boundaries = [(len(lines), 0)]
     for item in collection.items[: request.limit]:
         if request.family == "research":
             items.append(_research(item, sources, lines))
+        elif request.family == "affected":
+            statement = _Affected.model_validate(_field(item, "data"))
+            refs = _claim(item, sources)
+            full, brief = statement.lines(refs[0])
+            lines.append(full)
+            compact.append(brief)
+            items.append(_Item(content=statement, refs=refs))
         else:
             reference = _Reference.model_validate(_field(item, "data"), extra="ignore")
             refs = _claim(item, sources, url=reference.url)
@@ -600,6 +643,13 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
             items.append(_Item(content=reference, refs=refs))
 
         boundaries.append((len(lines), len(sources)))
+
+    def render(end: int, footer: list[str]) -> Iterable[list[str]]:
+        yield [*lines[:end], *footer]
+        # Keep the complete version JSON in structured content before
+        # shrinking a prefix or rejecting an oversized page.
+        if request.family == "affected" and compact[:end] != lines[:end]:
+            yield [*compact[:end], *footer]
 
     if isinstance(collection, _EvidencePage):
         n = len(items)
@@ -613,20 +663,20 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
             next_cursor=collection.next_cursor,
         )
         data = EvidenceData(**identity.model_dump(), family=request.family, items=items, page=page)
-        lines.append(
+        footer = [
             f"{request.family} page - start {span(collection.start)}, {n} shown, "
             f"{span(collection.total)} total. Revision {span(collection.revision)}."
-        )
+        ]
         if collection.next_cursor:
-            lines.append(
+            footer.append(
                 "Repeat mode='page', identifier, family and limit unchanged "
                 f"with cursor {span(collection.next_cursor)}"
             )
-        return [
-            Answer(
-                data=data, lines=lines, sources=sources, empty=not n, revision=collection.revision
-            )
-        ]
+        revision = collection.revision
+        return (
+            Answer(data=data, lines=display, sources=sources, empty=not n, revision=revision)
+            for display in render(len(lines), footer)
+        )
 
     def prefixes() -> Iterable[Answer]:
         # A prefix has no cursor. Shrink only along complete, validated resource boundaries.
@@ -675,12 +725,13 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                         recovery=recovery,
                     )
                 )
-            yield Answer(
-                data=data,
-                lines=[*lines[:line_end], status],
-                sources=sources[:source_end],
-                omissions=omissions,
-                empty=collection.total == 0,
-            )
+            for display in render(line_end, [status]):
+                yield Answer(
+                    data=data,
+                    lines=display,
+                    sources=sources[:source_end],
+                    omissions=omissions,
+                    empty=collection.total == 0,
+                )
 
     return prefixes()

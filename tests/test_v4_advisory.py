@@ -1,5 +1,6 @@
 """Check both client channels against recorded public detail and controlled edge cases."""
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -138,6 +139,61 @@ async def test_api_and_mcp_prefixes(log4shell):
     assert "Retry" in result["omissions"][-1]["recovery"]
     result, _ = await _call(log4shell, family="references", limit=25)
     assert "maximum prefix" in result["omissions"][-1]["recovery"]
+
+
+async def test_affected_prefix_preserves_one_statement_and_opaque_nested_json(research):
+    hostile = "```\n![img](https://example.invalid) <img src=x> ````"
+    item = research["affected"]["items"][0]
+    versions = {"defaultStatus": "unknown", "platforms": [hostile], "refs": {"id": 7}}
+    item["data"].update(
+        vendor="\u202e", ecosystem="Example", package_name=hostile, versions=versions
+    )
+    research["affected"].update(total=180, truncated=True)
+    result, text = await _call(research, family="affected", limit=1)
+    assert result["state"] == "partial"
+    assert result["data"]["items"] == [{"content": item["data"], "refs": ["s1"]}]
+    assert result["sources"][0]["pointer"] == item["pointer"]
+    assert result["data"]["page"]["next_cursor"] is None
+    assert {o["reason"] for o in result["omissions"]} == {"api_prefix", "mcp_limit"}
+    assert "mode='page'" in text and "No ranges or versions keys" in text
+    assert "vendor see structured content" in text and "vendor absent" not in text
+    assert "defaultStatus" in text and item["data"]["product"] in text
+    for token in MarkdownIt("commonmark").parse(text):
+        assert all(
+            part.type not in {"link_open", "image", "html_inline", "html_block", "fence"}
+            for part in (token, *(token.children or []))
+        )
+
+
+async def test_affected_text_cannot_merge_distinct_version_and_product_spellings(research):
+    data = research["affected"]["items"][0]["data"]
+    versions = {
+        "versions": [
+            {"version": "build  1", "status": "affected"},
+            {"version": "build 1", "status": "unaffected"},
+            {"version": "  build   `1`  ", "versionType": "custom"},
+        ]
+    }
+    data.update(product="App  One", package_name="App One", versions=versions)
+    result, text = await _call(research, family="affected", limit=1)
+    assert result["data"]["items"][0]["content"] == data
+    spans = [
+        child.content
+        for token in MarkdownIt("commonmark").parse(text)
+        for child in token.children or []
+        if child.type == "code_inline"
+    ]
+    (rendered,) = [value for value in spans if value.startswith("{")]
+    assert json.loads(rendered) == versions
+    assert "product see structured content" in text and spans.count("App One") == 1
+
+
+async def test_empty_affected_collection_is_distinct_from_missing(rejected_vuln):
+    result, _ = await _call(rejected_vuln, family="affected")
+    assert result["state"] == "empty" and result["data"]["items"] == []
+    del rejected_vuln["affected"]
+    result, _ = await _call(rejected_vuln, family="affected")
+    assert result["state"] == "unavailable"
 
 
 async def test_empty_missing_and_oversized_are_distinct(log4shell, research):

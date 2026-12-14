@@ -241,7 +241,13 @@ def _validate_selection(data: dict[str, Any], applied: dict[str, Any], answer: A
     keys = {source.key for source in answer.sources}
     if len(keys) != len(answer.sources):
         raise ValueError("Duplicate citation")
-    _check_refs(data, keys)
+    if applied.get("family") == "affected":
+        # Affected statements have exactly one local citation each. Anything
+        # named "refs" in their source-native version JSON is untrusted data.
+        if [item["refs"] for item in data["items"]] != [[s.key] for s in answer.sources]:
+            raise ValueError("Inconsistent affected statement citations")
+    else:
+        _check_refs(data, keys)
     for name in ("family", "measure", "sort"):
         if name in applied and data.get(name) != applied[name]:
             raise ValueError("Answer scope mismatch")

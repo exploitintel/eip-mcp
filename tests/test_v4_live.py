@@ -98,6 +98,21 @@ async def test_rejected_lifecycle_preserves_source_reasons(v4_live):
         assert all(inline(r["value"]) in text for r in row["reasons"])
 
 
+async def test_affected_prefix_keeps_detail_boundaries(v4_live):
+    raw, out, text = await _call(
+        v4_live, "list_evidence", identifier="CVE-2024-46886", family="affected", limit=5
+    )
+    collection = raw["affected"]
+    page = out["data"]["page"]
+    assert out["state"] == "partial" and collection["truncated"]
+    assert page["total"] == collection["total"] > page["received"] == len(collection["items"])
+    assert page["represented"] == 5 and page["next_cursor"] is None
+    assert {o["reason"] for o in out["omissions"]} == {"api_prefix", "mcp_limit"}
+    for row, original in zip(out["data"]["items"], collection["items"][:5], strict=True):
+        assert row["content"] == original["data"]
+        _citation(out, text, row["refs"], {k: v for k, v in original.items() if k != "data"})
+
+
 @pytest.mark.parametrize(
     "identifier, family, field",
     [
