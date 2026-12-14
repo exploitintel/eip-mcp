@@ -29,7 +29,7 @@ async def test_evidence_path_is_get_only():
 
 
 def _page(detail, family="references", *, limit=5, offset=0):
-    field = "research_resources" if family == "research" else "references"
+    field = "research_resources" if family == "research" else family
     items = detail[field]["items"]
     return {
         **{key: detail[key] for key in IDENTITY},
@@ -144,6 +144,70 @@ async def test_empty_evidence_page_is_revision_bound(log4shell):
     assert page["start"] == page["total"] == page["received"] == page["represented"] == 0
     assert page["next_cursor"] is None and not page["has_more"]
     assert REVISION in text and not result["sources"]
+
+
+async def test_affected_pages_preserve_mixed_version_schemes_and_source_boundaries(log4shell):
+    args = {"identifier": log4shell["identifier"], "family": "affected", "limit": 5}
+    rows = log4shell["affected"]["items"]
+    recovered = []
+    for offset in range(0, len(rows), 5):
+        raw = _page(log4shell, "affected", offset=offset)
+        if raw["next_cursor"]:
+            raw["next_cursor"] = f"{TOKEN}{offset}"
+        result, text = await _call(raw, **args)
+        assert result["state"] == "ok" and result["read"]["revision"] == REVISION
+        data = result["data"]
+        assert data["family"] == "affected" and data["page"]["start"] == offset + 1
+        assert data["page"]["total"] == len(rows)
+        assert data["page"]["next_cursor"] == raw["next_cursor"]
+        for item, source, row in zip(data["items"], result["sources"], raw["items"], strict=True):
+            assert item == {"content": row["data"], "refs": [source["key"]]}
+            assert source["url"] is None
+            assert all(source[k] == v for k, v in row.items() if k != "data")
+            assert text.count(f"[{source['key']}]") == 2
+            recovered.append(item["content"])
+        if not offset:
+            assert "Empty version object" in text
+            assert all(key in text for key in ("custom", "unaffected", "ECOSYSTEM", "fixed"))
+        args["cursor"] = data["page"]["next_cursor"]
+    assert args["cursor"] is None and recovered == [r["data"] for r in rows]
+    assert not any(row["product"] and row["package_name"] for row in recovered)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r["data"].pop("ecosystem"),
+        lambda r: r["data"].update(package_name=3),
+        lambda r: r["data"].update(versions=None),
+        lambda r: r["data"].update(versions=[]),
+        lambda r: r["data"].update(versions="unknown"),
+        lambda r: r.update(pointer=None),
+        lambda r: r.update(provider=""),
+        lambda r: r.update(native_id=None),
+    ],
+)
+async def test_invalid_affected_row_blocks_whole_page(log4shell, change):
+    page = _page(log4shell, "affected")
+    change(page["items"][-1])
+    result, text = await _call(page, identifier=page["identifier"], family="affected")
+    assert result["state"] == "unavailable" and TOKEN not in text
+
+
+@pytest.mark.parametrize("mode", ["prefix", "page"])
+async def test_large_versions_move_intact_to_structured_then_fail_closed(research, mode):
+    args = {"family": "affected", "mode": mode, "limit": 1, "budget": 6500}
+    versions = research["affected"]["items"][0]["data"]["versions"]
+    versions["extension"] = "x" * 3000
+    payload = research if mode == "prefix" else _page(research, "affected", limit=1)
+    result, text = await _call(payload, **args)
+    assert result["state"] == ("partial" if mode == "prefix" else "ok")
+    assert "Source fields in structured content" in text and "x" * 40 not in text
+    assert result["data"]["items"][0]["content"]["versions"] == versions
+    assert result["data"]["page"]["next_cursor"] == (None if mode == "prefix" else TOKEN)
+    versions["extension"] *= 3
+    result, text = await _call(payload, **args)
+    assert result["state"] == "too_large" and TOKEN not in text
 
 
 @pytest.mark.parametrize(

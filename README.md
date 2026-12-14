@@ -110,6 +110,11 @@ server exposing the advisory evidence endpoint. Follow the returned cursor
 one page at a time and restart if the revision changes. The default prefix
 continues to work with the existing detail endpoint.
 
+Use `list_evidence` with `family="affected"` to inspect each published
+product or package statement with its own version data and source pointer.
+Use `mode="page"` on an API supporting this family to continue beyond the
+detail prefix.
+
 To go from a reviewed article to its public advisories, use
 `search_advisories` with `publication_url` on a server supporting reviewed
 publication lookup. EIP matches direct assignments without fetching the URL.

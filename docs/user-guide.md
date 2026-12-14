@@ -126,8 +126,9 @@ null. The `available` map always reports collection totals. Selected publication
 can reflect a catalog date. Tracking has its own date. A false listing or
 observation records the absence of that signal in the response.
 
-Follow a claim with `list_evidence`. Choose `research` for reviewed resources
-or `references` for source records. Each research claim keeps its URLs and
+Follow a claim with `list_evidence`. Choose `affected` for product and
+package statements, `research` for reviewed resources or `references`
+for source records. Each research claim keeps its URLs and
 support label (`source_stated`, `reviewer_inferred` or `unresolved`).
 Both modes accept a `limit` of 1 to 25, default 5.
 
@@ -144,6 +145,29 @@ Both modes accept a `limit` of 1 to 25, default 5.
   unchanged as `cursor` with the same identifier or alias, family, mode and
   limit. Stop when it is null. A missing endpoint returns `unavailable`
   without a fallback read.
+
+For affected statements, start with a small page.
+
+```json
+{"identifier":"CVE-2024-0841","family":"affected","mode":"page","limit":3}
+```
+
+Each `data.items[]` has its own `refs` and a `content` object with
+`vendor`, `product`, `ecosystem`, `package_name` and `versions`. To show
+that a product and package were reported together, cite one item containing
+both. If only separate items supply the two names, the link remains unproven.
+The total counts published statements. The loader can collapse identical
+statements from different providers into one attributed row.
+
+`content.versions` holds the remaining source fields. Inspect the original
+version schemes, status changes, exclusions and explicit range events there.
+For example, a `last_affected` event and a `fixed` event have different
+meanings. An empty object supplies no version detail. A statement can also
+carry platform or status metadata without a version list or range. Keep
+these gaps visible and avoid inferring a patched release. The text points to
+the complete structured item when displaying a name would change its spelling
+or repeating the version JSON would exceed the output budget. A page that
+still cannot fit returns `too_large` without a continuation.
 
 For discovery, `search_advisories` takes optional `query`, `filters`, `sort`,
 `limit` and `cursor`. The nested filters are `vendor`, `product`, `ecosystem`,
