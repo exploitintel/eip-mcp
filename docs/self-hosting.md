@@ -4,10 +4,10 @@ The local package defaults to stdio. This guide is for operators publishing the
 same tools through Streamable HTTP.
 
 Each process serves a single profile. The examples below use the default v3
-profile. To test the [v4 advisory pilot](user-guide.md#v4-advisory-pilot)
-from this checkout, add `--profile v4` to the `eip-mcp` command and use a
-separate listener if v3 is already running. Both profiles enforce the same
-host and origin checks. The client cannot switch profiles per request.
+profile. The supplied `eip-mcp-v4.service` runs the
+[v4 advisory pilot](user-guide.md#v4-advisory-pilot) on a second loopback
+listener at `/mcp/v4`. Both profiles enforce the same host and origin checks.
+The client cannot switch profiles per request.
 
 ## Start on loopback
 
@@ -96,7 +96,7 @@ The proxy must:
 - forward the long-lived Streamable HTTP response without buffering it into a
   single completed body;
 - use a read timeout suitable for MCP calls; and
-- expose only the intended `/mcp` path.
+- expose only the intended MCP path.
 
 For Apache, preserve the host with `ProxyPreserveHost On`. For nginx, use
 `proxy_set_header Host $host`.
@@ -150,3 +150,27 @@ journalctl -u eip-mcp
 
 The SDK does not expose a separate health endpoint. Verify the MCP handshake
 and call `get_corpus_readiness` through an MCP client.
+
+## Run v4 alongside v3
+
+After installing a release that includes `--profile v4`, install the second
+unit from that checkout. It uses the existing environment file:
+
+```sh
+install -D -m 0644 deploy/systemd/eip-mcp-v4.service /etc/systemd/system/eip-mcp-v4.service
+systemctl daemon-reload
+systemctl enable --now eip-mcp-v4.service
+```
+
+The v4 unit uses `--profile v4`, binds `127.0.0.1:13004`, and serves
+`/mcp/v4`. The v3 unit keeps `127.0.0.1:13003` and `/mcp`. Configure the
+reverse proxy to forward each exact path to its matching listener and preserve
+the public `Host`. If an existing `/mcp` proxy rule matches prefixes, place the
+`/mcp/v4` rule before it. Apply the edge MCP rate limit to both paths before
+exposing v4 publicly. The two units share a read-only API origin and remain
+independent processes.
+
+Verify each path with MCP discovery: v3 must retain its existing tools and v4
+must list the seven advisory research tools. Then call `search_advisories` on
+v4 with `filters.without_pocs=true` and confirm every returned row has
+`poc_count=0`, with an unchanged cursor on a second page.

@@ -96,7 +96,7 @@ For a stdio MCP client, use `docker` as the command:
 Containerized Streamable HTTP operation is covered in the
 [self-hosting guide](https://github.com/exploitintel/eip-mcp/blob/main/docs/self-hosting.md#docker).
 
-### Optional local v4 advisory pilot
+### Optional v4 advisory pilot
 
 From an environment installed from this checkout, run `eip-mcp --profile v4`
 to try read-only tools for advisory search, identity resolution, comparisons,
@@ -104,7 +104,8 @@ briefs, cited evidence, exact filtered counts and monthly CVE publication
 statistics. The pilot uses the same API and output
 ceiling. It has its own [request and result contract](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#v4-advisory-pilot).
 Selecting it affects only that process. The default and the `eip-mcp-v3`
-command stay on v3.
+command stay on v3. The [self-hosting guide](https://github.com/exploitintel/eip-mcp/blob/main/docs/self-hosting.md#run-v4-alongside-v3)
+shows how to serve v4 at `/mcp/v4` alongside the existing v3 listener.
 
 For one advisory, request only the sections you need. For example,
 `include=["assessments"]` returns selected scores with their sources.
