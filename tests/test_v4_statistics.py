@@ -172,3 +172,12 @@ async def test_full_sixty_months_or_a_non_advancing_size_error(trends):
     assert small.structured_content["state"] == "too_large"
     assert small.structured_content["data"] is None
     assert len(small.model_dump_json()) <= 4_096
+
+
+async def test_upstream_series_label_is_structured_data_only(trends):
+    hostile = "```\n# PWNED ![image](https://example.invalid/) <img src=x>"
+    trends["cve_published"]["label"] = hostile
+    result = await call(TrendsAPI(trends), MEASURE)
+    points = result.structured_content["data"]["points"]
+    assert points and all(point["label"] == hostile for point in points)
+    assert "PWNED" not in result.content[0].text

@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from markdown_it import MarkdownIt
 
 from eip_mcp_v3.config import Settings
 from eip_mcp_v3.v4.server import create_v4_server
@@ -253,3 +254,28 @@ async def test_unrelated_api_additions_do_not_change_or_escape_the_projection(re
         result, text = await _call(research, **args)
         assert result["state"] == "ok"
         assert "unselected attribute" not in str(result) + text
+
+
+@pytest.mark.parametrize("family", [None, "references", "research"])
+async def test_detail_fields_stay_inside_commonmark_spans(research, family):
+    hostile = "```\n# PWNED ![image](https://example.invalid/) <img src=x>"
+    if family == "research":
+        resource = research["research_resources"]["items"][0]
+        resource["claims"][0]["statement"] = hostile
+        resource["provenance"]["pointer"] = hostile
+        count = 2
+    elif family == "references":
+        research["references"]["items"][0]["data"]["name"] = hostile
+        count = 1
+    else:
+        research["title"]["value"] = research["description"]["value"] = hostile
+        research["lifecycle"]["items"][0]["data"]["reasons"] = [{"lang": "en", "value": hostile}]
+        count = 3
+
+    result, text = await _call(research, **({"family": family} if family else {}))
+    assert result["state"] in {"ok", "partial"}
+    tokens = MarkdownIt("commonmark").parse(text)
+    flat = [t for token in tokens for t in (token, *(token.children or []))]
+    spans = [t.content for t in flat if t.type == "code_inline"]
+    assert spans.count(hostile.replace("\n", " ")) == count
+    assert not {"link_open", "image", "html_inline", "html_block", "fence"} & {t.type for t in flat}
