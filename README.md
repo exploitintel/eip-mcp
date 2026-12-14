@@ -105,6 +105,11 @@ ceiling. It has its own [request and result contract](https://github.com/exploit
 Selecting it affects only that process. The default and the `eip-mcp-v3`
 command stay on v3.
 
+For a complete bibliography, use `list_evidence` with `mode="page"` on a
+server exposing the advisory evidence endpoint. Follow the returned cursor
+one page at a time and restart if the revision changes. The default prefix
+continues to work with the existing detail endpoint.
+
 ## What assistants can do
 
 The default v3 profile supports these workflows.
