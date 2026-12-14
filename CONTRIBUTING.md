@@ -43,7 +43,7 @@ Live tests are opt-in, sequential, and bounded:
 
 ```sh
 EIP_MCP_TEST_API_BASE_URL=https://exploit-intel.com \
-  pytest tests/test_live.py tests/test_live_parameter_effects.py -v
+  pytest tests/test_live.py tests/test_live_parameter_effects.py tests/test_v4_live*.py -v
 ```
 
 They must verify the meaning of returned parameters and fields, not merely a

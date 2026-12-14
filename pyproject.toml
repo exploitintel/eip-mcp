@@ -24,6 +24,7 @@ dependencies = [
     # moved out of validators into the tool bodies, where messages still survive.
     "mcp>=2.0.0,<2.1",
     "httpx2>=2.5.0,<3",
+    "pydantic>=2.12,<3",
 ]
 
 [project.urls]
@@ -34,7 +35,7 @@ Source = "https://github.com/exploitintel/eip-mcp"
 
 [project.scripts]
 eip-mcp = "eip_mcp_v3.__main__:entrypoint"
-eip-mcp-v3 = "eip_mcp_v3.__main__:entrypoint"
+eip-mcp-v3 = "eip_mcp_v3.__main__:legacy_entrypoint"
 
 [build-system]
 requires = ["setuptools>=77"]

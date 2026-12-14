@@ -40,9 +40,9 @@ _HTTP_ONLY_FLAGS = (("--host", "host"), ("--port", "port"), ("--path", "path"))
 _LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="eip-mcp",
+        prog="eip-mcp-v3" if legacy else "eip-mcp",
         description="MCP server for the Exploit Intelligence Platform v3 research API.",
     )
     parser.add_argument(
@@ -50,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
         "-V",
         action="version",
         version=f"eip-mcp {__version__}",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=["v3"] if legacy else ["v3", "v4"],
+        default="v3",
+        help="Tool profile. The default is v3. Use eip-mcp --profile v4 for the advisory pilot.",
     )
     parser.add_argument(
         "--api-base-url",
@@ -194,8 +200,8 @@ def warn_if_not_loopback(host: str) -> None:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
+    args = build_parser(legacy=legacy).parse_args(argv)
     env = None
     if args.api_base_url:
         # Overlay, not replacement. A bare {"EIP_API_BASE_URL": ...} is the whole
@@ -218,7 +224,12 @@ def main(argv: list[str] | None = None) -> int:
         # After the configuration gate, so this only ever precedes a run that is
         # actually about to bind something.
         warn_if_not_loopback(run_kwargs["host"])
-    server = create_mcp_server(settings)
+    if args.profile == "v3":
+        server = create_mcp_server(settings)
+    else:
+        from .v4.server import create_v4_server
+
+        server = create_v4_server(settings)
     if args.transport == STREAMABLE_HTTP:
         _refuse_slash_redirects(server)
     try:
@@ -275,6 +286,10 @@ def _refuse_slash_redirects(server: Any) -> None:
 
 def entrypoint() -> None:
     raise SystemExit(main())
+
+
+def legacy_entrypoint() -> None:
+    raise SystemExit(main(legacy=True))
 
 
 if __name__ == "__main__":

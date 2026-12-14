@@ -1,13 +1,44 @@
 import json
+import os
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
+
+from eip_mcp_v3.api_client import EipApiClient
+from eip_mcp_v3.config import Settings
+from eip_mcp_v3.v4.server import create_v4_server
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def load_fixture(name: str) -> dict:
     return json.loads((FIXTURES / name).read_text())
+
+
+@pytest.fixture
+async def v4_live():
+    """Compare each answer with its own GET, even if the projection changes between calls."""
+
+    class RecordingAPI(EipApiClient):
+        def __init__(self, settings):
+            super().__init__(settings)
+            self.reads = []
+
+        async def get(self, path, params=None):
+            payload = await super().get(path, params)
+            self.reads.append((path, deepcopy(params), deepcopy(payload)))
+            return payload
+
+    base = os.environ.get("EIP_MCP_TEST_API_BASE_URL", "").strip()
+    if not base:
+        pytest.skip("set EIP_MCP_TEST_API_BASE_URL to run live tests")
+    settings = Settings.from_env({"EIP_API_BASE_URL": base})
+    api = RecordingAPI(settings)
+    try:
+        yield create_v4_server(settings, api), api
+    finally:
+        await api.aclose()
 
 
 @pytest.fixture
