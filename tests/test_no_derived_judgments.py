@@ -24,7 +24,7 @@ from eip_mcp_v3 import (
     format_system,
 )
 from eip_mcp_v3.config import Settings
-from eip_mcp_v3.v4 import advisory, batch, result, search
+from eip_mcp_v3.v4 import advisory, batch, counts, result, search
 from eip_mcp_v3.v4 import statistics as v4_statistics
 from eip_mcp_v3.v4.server import create_v4_server
 from renderer_inventory import ALL_RENDERERS
@@ -32,6 +32,7 @@ from renderer_inventory import ALL_RENDERERS
 FORMAT_MODULES = (
     advisory,
     batch,
+    counts,
     result,
     search,
     v4_statistics,
@@ -137,7 +138,9 @@ def test_the_guard_catches_a_score_rebuilt_under_a_new_name():
     )
 
 
-async def test_pilot_makes_no_quality_claim(trends, search_kev, research, batch_cases):
+async def test_pilot_makes_no_quality_claim(
+    trends, search_kev, research, batch_cases, advisory_counts
+):
     api = AsyncMock()
     pilot = create_v4_server(Settings("https://example.invalid"), api)
     for row in search_kev["items"]:
@@ -149,6 +152,10 @@ async def test_pilot_makes_no_quality_claim(trends, search_kev, research, batch_
         "get_advisory": (research, subject),
         "list_evidence": (research, {**subject, "family": "research"}),
         **batch_cases,
+        "count_advisories": (
+            advisory_counts,
+            {"filters": advisory_counts["filters"], "group_by": "severity"},
+        ),
     }
     assert set(calls) == {tool.name for tool in await pilot.list_tools()}
     for tool, (payload, args) in calls.items():

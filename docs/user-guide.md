@@ -103,7 +103,7 @@ second stdio server. Leave existing v3 clients on the default command.
 }
 ```
 
-Check that discovery reports `eip-research-v4` and only the six tools below.
+Check that discovery reports `eip-research-v4` and only the seven tools below.
 The instructions include a SHA-256 digest of the ordered tool definitions.
 The pilot has no v3 prompts, resources, code access or exports. It requires a
 current read API with title attribution and research collections. Each tool
@@ -117,6 +117,7 @@ makes at most one API request. Separate calls may see different revisions.
 | `get_statistics` | `{"measure":"cve_publications","from_period":"2024-01-01","before_period":"2026-01-01"}` | Published monthly counts, data timestamp, population and any unreported months |
 | `resolve_advisories` | `{"identifiers":["ghsa-jfh8-c2jp-5v3q","CVE-2021-44228"]}` | One outcome per input with duplicate positions |
 | `compare_advisories` | `{"identifiers":["CVE-2021-44228","CVE-2024-0841"],"fields":["cvss","research_count"]}` | Ordered outcomes and selected facts per distinct visible advisory |
+| `count_advisories` | `{"filters":{"published_from":"2024-01-01T00:00:00Z","published_before":"2024-02-01T00:00:00Z"}}` | Exact number of distinct search-visible advisories and optional groups |
 
 For a known identifier, start with `get_advisory`. Both detail tools take an
 identifier or alias of 2 to 256 characters. Misspelled CVE and GHSA identifiers
@@ -174,8 +175,12 @@ still cannot fit returns `too_large` without a continuation.
 For discovery, `search_advisories` takes optional `query`, `filters`, `sort`,
 `limit` and `cursor`. The nested filters are `vendor`, `product`, `ecosystem`,
 `package` (requires its ecosystem), `cwe`, `severity` (a list), `published_from`
-(inclusive timestamp with offset and up to six fractional digits) and
-`cisa_kev` (true only). Order is
+(inclusive), `published_before` (exclusive) and `cisa_kev` (true only).
+Use timestamps with an offset and up to six fractional digits. Search
+accepts either date bound or both, with the end after the start. A bound
+excludes undated records. The tool requires the API to return the requested
+upper bound as `data.published_before` in UTC, even for an empty page.
+Order is
 `published` by default, with `cvss` and `epss` also available. Exact identifier
 matches can precede text matches. The limit is 1 to 100, default 10.
 Pass `data.page.next_cursor` unchanged with the same arguments, including limit.
@@ -216,6 +221,48 @@ for the 12 completed UTC months before the API projection month. Otherwise
 supply two month starts spanning 1 to 60 completed months. The lower bound is
 inclusive and the upper bound exclusive. This counts currently search-visible
 entities with a CVE and publication date. A missing month is unknown.
+
+### Count a publication interval
+
+Use `count_advisories` for an exact total, or a breakdown by severity or
+UTC publication month. It reads `GET /api/v1/vulnerabilities/counts` once.
+Both dates are required. For January and February 2024, use March 1 as the
+exclusive end.
+
+```json
+{
+  "filters": {
+    "published_from": "2024-01-01T00:00:00Z",
+    "published_before": "2024-03-01T00:00:00Z"
+  },
+  "group_by": "publication_month"
+}
+```
+
+Use the same nested filters as advisory search. The interval can span up
+to 366 elapsed days. Only counts have this duration limit. Omit `query`,
+`publication_url`, `sort`, `limit` and `cursor`. The selected publication
+date may be a catalog date. This population includes every distinct
+search-visible advisory with a matching publication time. It differs from
+the completed-month CVE series in `get_statistics`. Aliases and multiple
+matching claims do not add records. Search-excluded and undated records
+are omitted. `data.undated_total` is null because that count is unavailable.
+
+Check `data.filters` for the effective scope, including the bounds in UTC.
+`data.total` is exact. A zero is a successful result with `state="ok"`.
+An unavailable count supplies no total. `group_by` defaults to `none`.
+For a grouping, sum the positive `data.groups` counts and `data.missing`
+to recover the total.
+
+- `severity` uses the selected CVSS severity. `NONE` is a reported label,
+  `OTHER` covers non-null values outside the five search labels and
+  `missing` counts absent values.
+- `publication_month` uses UTC `YYYY-MM` keys. Partial months count only
+  the requested interval. Months with no matches have no entry.
+
+`read.revision` identifies the published projection for the count. It
+cannot pin a later call. Use `search_advisories` with the same filters
+for examples and keep its separate observation time.
 
 ### Resolve and compare advisory identities
 

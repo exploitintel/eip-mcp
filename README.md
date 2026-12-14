@@ -100,10 +100,17 @@ Containerized Streamable HTTP operation is covered in the
 
 From an environment installed from this checkout, run `eip-mcp --profile v4`
 to try read-only tools for advisory search, identity resolution, comparisons,
-briefs, cited evidence and monthly CVE publication counts. The pilot uses the same API and output
+briefs, cited evidence, exact filtered counts and monthly CVE publication
+statistics. The pilot uses the same API and output
 ceiling. It has its own [request and result contract](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#v4-advisory-pilot).
 Selecting it affects only that process. The default and the `eip-mcp-v3`
 command stay on v3.
+
+Use `count_advisories` to count distinct public advisories in a publication
+interval of up to 366 days. Select severity or UTC month groups if needed.
+The API must support `GET /api/v1/vulnerabilities/counts`. Use the same
+`published_from` and `published_before` filters in `search_advisories` to
+inspect records. The start is inclusive and the end is exclusive.
 
 Use `resolve_advisories` to reconcile a list of CVE and GHSA identifiers.
 Use `compare_advisories` to select facts for distinct advisories in one

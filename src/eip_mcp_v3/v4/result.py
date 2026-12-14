@@ -342,6 +342,7 @@ def bounded(
         {
             "search_advisories": search_recovery,
             "get_statistics": "Request a shorter interval.",
+            "count_advisories": "Omit grouping or check the configured output budget.",
             "list_evidence": evidence_recovery,
             "get_advisory": "Request fewer sections using include.",
             "resolve_advisories": "Submit fewer identifiers or check the output budget.",

@@ -29,6 +29,7 @@ NAMES = [
     "list_evidence",
     "resolve_advisories",
     "compare_advisories",
+    "count_advisories",
 ]
 
 
@@ -41,6 +42,7 @@ async def _catalog(client):
         assert t.input_schema["additionalProperties"] is False
         assert t.output_schema["properties"]["tool"]["const"] == t.name
     assert tools[1].input_schema["$defs"]["SearchFilters"]["additionalProperties"] is False
+    assert "published_before" in tools[1].input_schema["$defs"]["SearchFilters"]["properties"]
     assert "affected" in tools[3].input_schema["properties"]["family"]["enum"]
     encoded = json.dumps(
         [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in tools],
@@ -63,7 +65,7 @@ async def _catalog(client):
 
 
 async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
-    trends, search_kev, research, batch_cases
+    trends, search_kev, research, batch_cases, advisory_counts
 ):
     params = StdioServerParameters(
         command=sys.executable,
@@ -77,7 +79,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
     # This recording predates the attribution field now required by the API.
     for row in search_kev["items"]:
         row["title_source"] = "example"
-    api.get.side_effect = [trends, search_kev, research, research]
+    api.get.side_effect = [trends, search_kev, research, research, advisory_counts]
     api.post.side_effect = [payload for payload, _ in batch_cases.values()]
     pilot = server.create_v4_server(SETTINGS, api)
     cli._refuse_slash_redirects(pilot)
@@ -94,6 +96,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
         {"identifier": research["identifier"]},
         {"identifier": research["identifier"], "family": "research"},
         *(args for _, args in batch_cases.values()),
+        {"filters": advisory_counts["filters"], "group_by": "severity"},
     ]
     async with (
         app.router.lifespan_context(app),
@@ -121,7 +124,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
                 assert result["read"]["consistency"] == "single_read"
                 fields = tool.output_schema["properties"]["data"]["anyOf"][0]["required"]
                 assert set(result["data"]) == set(fields)
-    assert api.get.await_count == 4
+    assert api.get.await_count == 5
     assert api.post.await_count == 2
     api.aclose.assert_not_called()
 
