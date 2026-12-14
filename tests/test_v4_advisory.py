@@ -1,0 +1,255 @@
+"""Check both client channels against recorded public detail and controlled edge cases."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from eip_mcp_v3.config import Settings
+from eip_mcp_v3.v4.server import create_v4_server
+
+
+async def _call(detail, *, budget=40000, **arguments):
+    api = AsyncMock()
+    api.get.return_value = detail
+    server = create_v4_server(Settings("https://example.invalid", max_output_chars=budget), api)
+    tool = "list_evidence" if "family" in arguments else "get_advisory"
+    arguments.setdefault("identifier", detail["identifier"])
+    wire = await server.call_tool(tool, arguments)
+    assert len(wire.model_dump_json()) <= budget
+    result = wire.structured_content
+    if result["state"] == "invalid":
+        api.get.assert_not_called()
+    else:
+        identifier = arguments["identifier"].upper()
+        api.get.assert_awaited_once_with(f"/api/v1/vulnerabilities/{identifier}")
+    return result, wire.content[0].text
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"identifier": "a/b"},
+        {"identifier": "CVE-2024-12"},
+        {"identifier": "ghsa-bad", "family": "references"},
+        {"include": []},
+        {"include": ["summary", "summary"]},
+        {"include": ["history"]},
+        {"family": "other"},
+        {"family": "research", "cursor": "token"},
+        {"family": "references", "limit": 0},
+        {"family": "references", "limit": 26},
+        {"family": "references", "limit": True},
+    ],
+)
+async def test_reject_before_read(research, args):
+    result, _ = await _call(research, **args)
+    assert result["state"] == "invalid"
+
+
+async def test_attributed_summary_only(research):
+    alias = research["identifiers"][-1].lower()
+    research["title"]["provenance"]["source"] = "eip-title-analysis"
+    research["description"]["value"] = "Example text " * 120
+    research["exploitation"] = None
+    result, text = await _call(research, identifier=alias, include=["summary"])
+    assert result["state"] == "ok"
+    data = result["data"]
+    assert data["requested"] == alias
+    assert data["identifier"] == research["identifier"]
+    assert data["canonical"] == "/vuln/" + research["identifier"]
+    assert data["signals"] is data["assessments"] is data["inventory"] is None
+    assert "Stored generated title" in text and data["summary"]["generated_title"]
+    assert data["summary"]["tracked_since"] == {"state": "absent", "refs": [], "value": None}
+    for key in ("title", "description", "published"):
+        fact = data["summary"][key]
+        assert fact["value"] == research[key]["value"]
+        (source,) = [s for s in result["sources"] if s["key"] in fact["refs"]]
+        assert source["pointer"] == research[key]["provenance"]["pointer"]
+        assert text.count(f"[{source['key']}]") == 2
+    assert "Example text " * 60 not in text and "truncated" in text
+
+
+async def test_signals_inventory_and_lifecycle(research):
+    research["exploitation"]["known_ransomware"] = {"observed": False, "provenance": None}
+    research["lifecycle"]["items"][0]["data"].update(
+        withdrawn=True, reasons=[{"lang": "en", "value": "Example reason"}]
+    )
+    research["lifecycle"]["total"] += 1
+    research["lifecycle"]["truncated"] = True
+    result, text = await _call(research)
+    assert result["state"] == "partial"
+    assert result["omissions"][0]["field"] == "lifecycle"
+    data = result["data"]
+    assert not data["withdrawn"] and data["lifecycle"][0]["withdrawn"]
+    assert "Example reason" in text
+    assert data["available"]["artifact_links"] == research["artifact_links"]["total"]
+    for key, count in data["inventory"].items():
+        assert count == research["exploitation"][key]
+    for key, row in data["signals"].items():
+        raw = research["exploitation"][key]
+        if raw is not None:
+            assert bool(row["refs"]) == bool(raw["provenance"])
+            assert {k: v for k, v in row.items() if k != "refs"} == {
+                k: v for k, v in raw.items() if k != "provenance"
+            }
+    for key in ("cvss", "epss"):
+        row = data["assessments"][key]
+        assert {k: v for k, v in row.items() if k != "refs"} == {
+            k: v for k, v in research[key].items() if k != "provenance"
+        }
+
+
+async def test_review_labels_and_source_urls_travel_with_each_claim(research):
+    resource = research["research_resources"]["items"][0]
+    for claim, support in zip(
+        resource["claims"], ["reviewer_inferred", "unresolved"], strict=False
+    ):
+        claim["support"] = support
+    result, text = await _call(research, family="research")
+    assert result["state"] == "ok"
+    (row,) = result["data"]["items"]
+    assert result["sources"][0]["record_key"] == resource["provenance"]["record_key"]
+    assert row["content"]["sources"] == resource["sources"]
+    for claim, original in zip(row["content"]["claims"], resource["claims"], strict=True):
+        assert claim == dict(original, refs=row["refs"])
+        (line,) = [s for s in text.splitlines() if claim["statement"] in s]
+        assert claim["support"] in line and "[s1]" in line
+        assert all(url in line for url in claim["source_urls"])
+
+
+async def test_api_and_mcp_prefixes(log4shell):
+    refs = log4shell["references"]
+    refs.update(total=263, truncated=True)
+    result, _ = await _call(log4shell, family="references")
+    assert result["state"] == "partial"
+    assert result["data"]["page"] == {
+        "mode": "prefix",
+        "total": refs["total"],
+        "represented": 5,
+        "received": len(refs["items"]),
+        "has_more": True,
+        "next_cursor": None,
+    }
+    assert [i["content"] for i in result["data"]["items"]] == [
+        item["data"] for item in refs["items"][:5]
+    ]
+    assert [o["reason"] for o in result["omissions"]] == ["api_prefix", "mcp_limit"]
+    assert "Retry" in result["omissions"][-1]["recovery"]
+    result, _ = await _call(log4shell, family="references", limit=25)
+    assert "maximum prefix" in result["omissions"][-1]["recovery"]
+
+
+async def test_empty_missing_and_oversized_are_distinct(log4shell, research):
+    result, _ = await _call(log4shell, family="research")
+    assert result["state"] == "empty"
+    del log4shell["research_resources"]
+    result, _ = await _call(log4shell, family="research")
+    assert result["state"] == "unavailable"
+    result, _ = await _call(research, family="research", budget=4096)
+    assert result["state"] == "too_large"
+    assert not result["sources"] and result["data"] is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d["references"].update(total=0),
+        lambda d: d["description"]["provenance"].update(pointer=None),
+        lambda d: d["cvss"].update(score="1.0"),
+        lambda d: d["exploitation"]["cisa_kev"].update(listed=False),
+        lambda d: d["exploitation"]["reported_exploitation"].update(provenance=None),
+        lambda d: d.update(rejected="false"),
+        lambda d: d["lifecycle"]["items"][0]["data"].update(vulnerability_id="CVE-2000-0000"),
+        lambda d: d.update(identifiers=["not-the-requested-id"]),
+    ],
+)
+async def test_malformed_advisory(research, change):
+    change(research)
+    result, _ = await _call(research)
+    assert result["state"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda item: item.update(published_at="20260101"),
+        lambda item: item.update(claims=[None]),
+        lambda item: item.update(url="https://unrelated.invalid/"),
+        lambda item: item["sources"][0].update(role="research_writeup"),
+        lambda item: item["provenance"].update(record_key="  "),
+        lambda item: item["provenance"].update(provider="other"),
+        lambda item: item.update(claims=None),
+        lambda item: item["claims"][0].update(refs=["s0"]),
+        lambda item: item["claims"][0].update(category="unknown"),
+        lambda item: item["claims"][0].update(support="unknown"),
+        lambda item: item["claims"][0].update(source_urls=["https://example.invalid/"]),
+        lambda item: item["sources"][0].update(url="file:///private"),
+        lambda item: item["provenance"].update(native_id="different"),
+    ],
+)
+async def test_malformed_evidence(research, change):
+    change(research["research_resources"]["items"][0])
+    result, _ = await _call(research, family="research")
+    assert result["state"] == "unavailable"
+
+
+async def test_rejection_keeps_reason_without_embedded_media(rejected_vuln):
+    # The old recording predates the research collection.
+    rejected_vuln["research_resources"] = {"items": [], "total": 0, "truncated": False}
+    result, text = await _call(rejected_vuln, include=["summary", "lifecycle", "assessments"])
+    assert result["data"]["summary"]["generated_title"] is None
+    assert result["state"] == "partial"
+    assert result["data"]["rejected"]
+    assert result["omissions"][0]["field"] == "lifecycle.reasons.supportingMedia"
+    reason = result["data"]["lifecycle"][-1]["reasons"][0]
+    assert "supportingMedia" not in reason and reason["value"] in text
+
+
+async def test_oversized_prefix_shrinks_at_whole_resource_boundaries(research):
+    collection = research["research_resources"]
+    collection.update(items=collection["items"] * 6, total=6)
+    result, text = await _call(research, family="research")
+    assert result["state"] == "partial"
+    data = result["data"]
+    n = data["page"]["represented"]
+    assert 1 <= n < 5 and data["page"]["received"] == 6
+    assert len(result["sources"]) == len(data["items"]) == n
+    assert data["page"]["next_cursor"] is None
+    assert [o["reason"] for o in result["omissions"]] == ["mcp_budget", "mcp_limit"]
+    assert "Retry" not in text and f"[s{n + 1}]" not in text
+    for item in data["items"]:
+        assert len(item["content"]["claims"]) == len(collection["items"][0]["claims"])
+
+
+@pytest.mark.parametrize("url", ["https://example.invalid:wrong/", "https://bad host/"])
+async def test_malformed_review_urls_fail_even_when_they_match(research, url):
+    item = research["research_resources"]["items"][0]
+    primary = next(s for s in item["sources"] if s["role"] == "research_writeup")
+    for claim in item["claims"]:
+        claim["source_urls"] = [url]
+    item["url"] = primary["url"] = url
+    result, _ = await _call(research, family="research")
+    assert result["state"] == "unavailable"
+
+
+async def test_smaller_limit_can_free_space_for_the_first_row(research):
+    # At the boundary, a second omission notice can cost more than the remaining space.
+    collection = research["research_resources"]
+    collection.update(items=collection["items"] * 4, total=4)
+    wide, _ = await _call(research, family="research", limit=3, budget=12300)
+    assert wide["state"] == "too_large" and "limit 1" in wide["issue"]["recovery"]
+    narrow, _ = await _call(research, family="research", limit=1, budget=12300)
+    assert narrow["state"] == "partial" and narrow["data"]["page"]["represented"] == 1
+
+
+async def test_unrelated_api_additions_do_not_change_or_escape_the_projection(research):
+    extra = {"future_field": "unselected attribute"}
+    research["title"].update(extra)
+    research["title"]["provenance"].update(extra)
+    research["cvss"].update(extra)
+    research["research_resources"].update(extra)
+    research["research_resources"]["items"][0]["claims"][0].update(extra)
+    for args in ({}, {"family": "research"}):
+        result, text = await _call(research, **args)
+        assert result["state"] == "ok"
+        assert "unselected attribute" not in str(result) + text

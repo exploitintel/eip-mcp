@@ -96,7 +96,18 @@ For a stdio MCP client, use `docker` as the command:
 Containerized Streamable HTTP operation is covered in the
 [self-hosting guide](https://github.com/exploitintel/eip-mcp/blob/main/docs/self-hosting.md#docker).
 
+### Optional local v4 advisory pilot
+
+From an environment installed from this checkout, run `eip-mcp --profile v4`
+to try four read-only tools for advisory search, briefs, cited evidence and
+monthly CVE publication counts. The pilot uses the same API and output
+ceiling. It has its own [request and result contract](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#v4-advisory-pilot).
+Selecting it affects only that process. The default and the `eip-mcp-v3`
+command stay on v3.
+
 ## What assistants can do
+
+The default v3 profile supports these workflows.
 
 - Search and inspect CVEs and GHSAs with affected products, version ranges,
   exploitation context, references, and accepted research
@@ -110,12 +121,12 @@ Containerized Streamable HTTP operation is covered in the
 - Use four focused research prompts and the `eip://research/usage-guide`
   resource
 
-The complete [tool reference](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#tool-reference)
+The [v3 tool reference](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#tool-reference)
 lists every tool and documents the section and pagination rules.
 
 ## Result contract
 
-Every tool returns two synchronized forms:
+Every v3 tool returns two forms.
 
 - a concise Markdown brief for the assistant; and
 - a validated `eip-mcp-result-v1` structured envelope preserving the bounded

@@ -9,6 +9,7 @@ behaviour ever returns.
 import inspect
 import re
 from functools import partial
+from unittest.mock import AsyncMock
 
 import pytest
 from markdown_it import MarkdownIt
@@ -22,9 +23,17 @@ from eip_mcp_v3 import (
     format_stix,
     format_system,
 )
+from eip_mcp_v3.config import Settings
+from eip_mcp_v3.v4 import advisory, result, search
+from eip_mcp_v3.v4 import statistics as v4_statistics
+from eip_mcp_v3.v4.server import create_v4_server
 from renderer_inventory import ALL_RENDERERS
 
 FORMAT_MODULES = (
+    advisory,
+    result,
+    search,
+    v4_statistics,
     fmt,
     format_artifact,
     format_common,
@@ -125,6 +134,28 @@ def test_the_guard_catches_a_score_rebuilt_under_a_new_name():
         "the guard does not catch EIPv2's score rebuilt from `verified` and `stars` "
         "under an unrecognised name"
     )
+
+
+async def test_pilot_makes_no_quality_claim(trends, search_kev, research):
+    api = AsyncMock()
+    pilot = create_v4_server(Settings("https://example.invalid"), api)
+    for row in search_kev["items"]:
+        row["title_source"] = "example"
+    subject = {"identifier": research["identifier"]}
+    calls = {
+        "get_statistics": (trends, {"measure": "cve_publications"}),
+        "search_advisories": (search_kev, {"limit": search_kev["limit"]}),
+        "get_advisory": (research, subject),
+        "list_evidence": (research, {**subject, "family": "research"}),
+    }
+    assert set(calls) == {tool.name for tool in await pilot.list_tools()}
+    for tool, (payload, args) in calls.items():
+        api.get.return_value = payload
+        wire = await pilot.call_tool(tool, args)
+        assert not wire.is_error
+        text = wire.content[0].text.lower()
+        for phrase in BANNED_OUTPUT_PHRASES:
+            assert phrase not in text
 
 
 def test_formatter_never_sorts_or_scores():

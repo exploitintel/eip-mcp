@@ -58,7 +58,7 @@ Its only dependency on EIP is the public HTTP API contract.
   `ApiError` hierarchy the handlers catch - so a forbidden endpoint cannot fail
   quietly.
 - Every tool is annotated read-only.
-- Every tool returns both a concise contained text brief and a validated generic
+- Every v3 tool returns both a concise contained text brief and a validated generic
   `eip-mcp-result-v1` source-payload envelope. One hard ceiling covers the complete
   serialized result across both forms. The envelope validates its version, kind,
   truncation state, and object-valued data; it does not duplicate the API as a second
@@ -69,6 +69,11 @@ Its only dependency on EIP is the public HTTP API contract.
   API-minted opaque `next_cursor` must remain byte-for-byte reusable.
   Structured content is not an escape hatch around output bounds or PoC access-token
   scrubbing.
+- The opt-in `--profile v4` pilot uses the same read API, transport and
+  CommonMark primitives. Validate original arguments and typed projections.
+  Budget the complete `eip-result-v4` response with its text and SDK metadata.
+  Reduce only at whole evidence boundaries. Never release a cursor for a
+  partial page. Keep citations local to each result. V3 remains the default.
 - Nothing may write to stdout. Under the stdio transport stdout carries the JSON-RPC
   stream and one stray byte corrupts the session. Diagnostics go to stderr.
 
@@ -151,7 +156,7 @@ mypy
 pytest -q --cov=eip_mcp_v3 --cov-fail-under=96   # skips: see CONTRIBUTING.md
 # live run: no failures; skips must be the corpus-conditional ones only
 EIP_MCP_TEST_API_BASE_URL=https://exploit-intel.com \
-  pytest tests/test_live.py tests/test_live_parameter_effects.py -v
+  pytest tests/test_live.py tests/test_live_parameter_effects.py tests/test_v4_live*.py -v
 ```
 
 That is the `quality` job, where CI runs the dash check first. Type checking is a
@@ -201,6 +206,10 @@ Request path: `__main__` parses and configures, `server` registers the surface,
 wraps the result.
 
 - `__main__.py` - CLI entry point. stdio by default, HTTP behind a proxy.
+- `v4/` - opt-in research pilot. `server.py` owns discovery and dispatch,
+  `result.py` validates shared evidence and size constraints, and the
+  search, advisory and statistics modules select and render each answer.
+  `tests/test_v4_live*.py` compares results with the same underlying read.
 - `server.py` - server construction, `TOOL_ORDER`, prompt and resource
   registration, and the per-tool parameter types.
 - `tools.py` - the handlers. Thin by rule: validate, call, render, cap.

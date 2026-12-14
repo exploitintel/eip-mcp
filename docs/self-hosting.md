@@ -3,6 +3,12 @@
 The local package defaults to stdio. This guide is for operators publishing the
 same tools through Streamable HTTP.
 
+Each process serves a single profile. The examples below use the default v3
+profile. To test the [v4 advisory pilot](user-guide.md#v4-advisory-pilot)
+from this checkout, add `--profile v4` to the `eip-mcp` command and use a
+separate listener if v3 is already running. Both profiles enforce the same
+host and origin checks. The client cannot switch profiles per request.
+
 ## Start on loopback
 
 ```sh
