@@ -30,8 +30,10 @@ CI runs `ruff` and `pytest` on Python 3.12 and 3.14, so an interpreter-specific
 failure is invisible in a single local run. The build and `twine check` steps
 run once, on 3.12.
 
-Every skip in the default test run must be a live test waiting on
-`EIP_MCP_TEST_API_BASE_URL`, with one exception: the `code_search` leg of
+Live tests skip until `EIP_MCP_TEST_API_BASE_URL` is set. Outside Linux
+the socket restart tests skip because they exercise systemd descriptor
+passing and Linux listener validation. Both CI interpreters run them on
+Linux. The `code_search` leg of
 `test_a_rendered_verdict_is_always_attributed_to_a_model` skips because that
 surface renders no verdict for the shape under test. It runs, and enforces the
 attribution rule, the moment that surface does render one. No other test is

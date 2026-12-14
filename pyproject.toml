@@ -1,6 +1,6 @@
 [project]
 name = "eip-mcp"
-version = "3.0.6"
+version = "3.0.7"
 description = "MCP server for the Exploit Intelligence Platform v3 research API"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -25,6 +25,10 @@ dependencies = [
     "mcp>=2.0.0,<2.1",
     "httpx2>=2.5.0,<3",
     "pydantic>=2.12,<3",
+    # Socket-activated HTTP uses Uvicorn directly. Older SSE transports can
+    # leave a truncated chunked response when the server drains a stream.
+    "uvicorn>=0.52.3,<1",
+    "sse-starlette>=3.7.1,<4",
 ]
 
 [project.urls]

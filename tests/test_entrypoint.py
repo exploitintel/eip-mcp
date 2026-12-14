@@ -1,8 +1,15 @@
+import asyncio
+import os
+import socket
+from unittest.mock import AsyncMock
+
 import pytest
 from mcp.server.transport_security import TransportSecuritySettings
+from sse_starlette.sse import AppStatus
 
 from eip_mcp_v3 import __version__
 from eip_mcp_v3.__main__ import build_parser, entrypoint, main, transport_kwargs
+from eip_mcp_v3.activation import _DrainingServer
 from eip_mcp_v3.config import DEFAULT_API_BASE_URL
 
 
@@ -195,8 +202,80 @@ def test_http_transport_is_run_stateless_on_the_requested_socket(recorded_run, a
     assert kwargs["port"] == 13003
     assert kwargs["streamable_http_path"] == "/mcp"
     # MCP 2026-07-28 has no protocol sessions; stateless is what matches the spec
-    # and what lets a restart mid-conversation cost the client nothing.
+    # and lets later calls reach a fresh process.
     assert kwargs["stateless_http"] is True
+
+
+@pytest.mark.parametrize(
+    ("options", "pid", "fds", "message"),
+    [
+        ([], None, None, "only to --transport"),
+        (["--transport", "streamable-http"], None, None, "one systemd socket"),
+        (["--transport", "streamable-http"], "0", "1", "one systemd socket"),
+        (["--transport", "streamable-http"], "self", "2", "one systemd socket"),
+        (["--transport", "streamable-http", "--host", "0.0.0.0"], "self", "1", "127.0.0.1"),
+    ],
+)
+def test_activation_requires_http_and_one_listener_for_this_process(
+    options, pid, fds, message, monkeypatch, recorded_run, allowlisted, capsys
+):
+    if pid is None:
+        monkeypatch.delenv("LISTEN_PID", raising=False)
+        monkeypatch.delenv("LISTEN_FDS", raising=False)
+    else:
+        monkeypatch.setenv("LISTEN_PID", str(os.getpid()) if pid == "self" else pid)
+        monkeypatch.setenv("LISTEN_FDS", fds)
+    assert main([*options, "--systemd-socket"]) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err and not captured.out
+    assert not recorded_run
+
+
+@pytest.mark.parametrize("case", ["missing", "udp", "not-listening", "wrong-port", "wildcard"])
+def test_activation_never_falls_back_to_binding(
+    case, monkeypatch, recorded_run, allowlisted, capsys
+):
+    monkeypatch.setenv("LISTEN_PID", str(os.getpid()))
+    monkeypatch.setenv("LISTEN_FDS", "1")
+    with socket.socket(type=socket.SOCK_DGRAM if case == "udp" else socket.SOCK_STREAM) as sock:
+        sock.bind(("0.0.0.0" if case == "wildcard" else "127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        if case == "wrong-port":
+            sock.listen()
+            port = 1 if port != 1 else 2
+
+        def from_fd(*, fileno):
+            assert fileno == 3
+            if case == "missing":
+                raise OSError("unavailable")
+            return sock
+
+        monkeypatch.setattr(socket, "socket", from_fd)
+        assert (
+            main(["--transport", "streamable-http", "--port", str(port), "--systemd-socket"]) == 2
+        )
+        assert not recorded_run
+        captured = capsys.readouterr()
+        assert "configuration error" in captured.err and "Traceback" not in captured.err
+        assert not captured.out
+
+
+async def test_shutdown_accounts_for_an_accepted_post_still_waiting_to_run(monkeypatch):
+    monkeypatch.setattr(AppStatus, "should_exit", False)
+
+    async def post(scope, receive, send):
+        await asyncio.sleep(0)
+        assert not AppStatus.should_exit
+
+    worker = _DrainingServer(post, "info")
+    worker.servers = []
+    worker.lifespan = AsyncMock()
+    # Uvicorn has parsed the POST and scheduled its ASGI task. Start shutdown
+    # in the same loop turn, before that task has entered the application.
+    task = asyncio.create_task(worker._dispatch({"type": "http", "method": "POST"}, None, None))
+    await worker.shutdown()
+    await task
+    assert AppStatus.should_exit
 
 
 def test_http_transport_defaults_to_loopback(recorded_run, allowlisted):
