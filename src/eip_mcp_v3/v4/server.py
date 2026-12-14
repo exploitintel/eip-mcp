@@ -66,7 +66,7 @@ class Operation:
                 {
                     "type": "object",
                     "properties": {key: {} for key in fields},
-                    "required": list(fields),
+                    "required": [key for key, field in fields.items() if field.exclude_if is None],
                     "additionalProperties": False,
                 },
                 {"type": "null"},
@@ -94,6 +94,8 @@ _OPERATIONS = (
         SearchPage,
         search_advisories,
         "Find public advisories in API order. Supply ecosystem with package. "
+        "For direct assignments to a reviewed article, supply publication_url with only "
+        "limit and cursor. The URL is never fetched. "
         "To continue, repeat every other argument including limit with the returned cursor.",
     ),
     Operation(

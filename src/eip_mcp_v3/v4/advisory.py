@@ -20,7 +20,7 @@ from .result import (
     Omission,
     Page,
     Request,
-    Revision,
+    RevisionPage,
     Source,
     Timestamp,
     span,
@@ -91,30 +91,14 @@ class _Collection(Model):
         return self
 
 
-class _EvidencePage(Model):
+class _EvidencePage(RevisionPage):
     family: Family
-    limit: Count
-    revision: Revision
-    start: Count
-    total: Count
     items: list[dict[str, Any]] = Field(max_length=25)
-    next_cursor: Cursor | None
 
     def check(self, request: EvidenceRequest) -> None:
-        if self.family != request.family or self.limit != request.limit:
+        if self.family != request.family:
             raise ValueError("Wrong evidence scope.")
-        if request.cursor is None:
-            if self.start != (1 if self.total else 0):
-                raise ValueError("Invalid first position.")
-        elif not 1 < self.start <= self.total or (self.start - 1) % self.limit:
-            raise ValueError("Invalid continuation position.")
-        remaining = self.total - max(0, self.start - 1)
-        if (
-            len(self.items) != min(self.limit, remaining)
-            or bool(self.next_cursor) != (remaining > self.limit)
-            or (self.next_cursor and self.next_cursor == request.cursor)
-        ):
-            raise ValueError("Inconsistent evidence page.")
+        self.check_position(request.limit, request.cursor, len(self.items))
 
 
 class _Identity(Model):
@@ -522,16 +506,19 @@ class _Claim(Model):
     refs: list[str]
 
 
-class _Research(Model):
+class ReviewedPublication(Model):
     resource_id: Text
-    subject: Text
-    summary: Text
     url: URL
     title: Text
     resource_type: Text
     provider: Text
     author_or_org: Text | None
     published_at: Day | None
+
+
+class _Research(ReviewedPublication):
+    subject: Text
+    summary: Text
     claims: list[_Claim]
     sources: list[_ResearchSource] = Field(min_length=1)
 

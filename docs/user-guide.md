@@ -155,6 +155,36 @@ matches can precede text matches. The limit is 1 to 100, default 10.
 Pass `data.page.next_cursor` unchanged with the same arguments, including limit.
 Every returned page represents every API row. There is no inferred total.
 
+To look up a reviewed publication, use `search_advisories` with
+`publication_url`. Only `limit` and `cursor` may accompany it. Omit `query`,
+`filters` and `sort`, even when they would be empty or defaulted.
+
+```json
+{"publication_url":"https://advisory.splunk.com/advisories/SVD-2026-0808","limit":5}
+```
+
+Supply a public HTTP(S) article URL of up to 4,000 characters. It travels
+in a GET query to the configured EIP API. Keep credentials, signed links and
+private URLs out of this request. Neither MCP nor the API visits the article.
+The API normalizes the URL, removing fragments and common tracking parameters.
+Path case and meaningful query values still matter. A server without this
+lookup returns `unavailable`. There is no fallback to text search.
+
+`data.publication_url` is the normalized lookup key. On a match,
+`data.publication` identifies the article and cites its review. Each item
+gives the directly assigned `cve_id`, preferred advisory `identifier`,
+advisory publication time and available attributed title. The API orders
+assignments by CVE ID. The exact `data.page.total` counts direct assignments
+visible in public search. A mention in prose or a link from a different
+publication does not qualify. An empty page establishes only that this URL
+has no visible direct assignments.
+
+Repeat the **original** `publication_url` and `limit` and pass
+`data.page.next_cursor` as `cursor`. Stop when it is null. Keep pages from one
+`read.revision` together. If `stale`, discard the traversal and restart
+without a cursor. For `too_large`, follow the recovery guidance. Reducing
+the limit cannot help when even the URL and response metadata exceed the budget.
+
 For `get_statistics` the only measure is `cve_publications`. Omit both bounds
 for the 12 completed UTC months before the API projection month. Otherwise
 supply two month starts spanning 1 to 60 completed months. The lower bound is

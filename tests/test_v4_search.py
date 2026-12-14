@@ -141,7 +141,7 @@ async def test_distinguishes_generated_and_publisher_titles_with_the_same_provid
         {"filters": {"published_from": "2024-06-01T10:00:00+00:70"}},
         {"filters": {"published_before": DATE}},
         {"filters": {"with_pocs": True}},
-        {"publication_url": "https://example.invalid/"},
+        {"publication_url": "https://example.invalid/", "filters": {}},
     ],
 )
 async def test_invalid_filters_never_broaden_a_read(args):

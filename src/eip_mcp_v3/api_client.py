@@ -51,7 +51,7 @@ _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # server is allowed to reach is listed here; anything else - most importantly
 # /api/v1/poc-download, which this project explicitly refuses to expose - is a
 # programming error in a later task and is refused before a request is built.
-_EVIDENCE_PATH = r"/api/v1/vulnerabilities/[^/]+/evidence"
+_EVIDENCE_PATH = r"/api/v1/(?:vulnerabilities/[^/]+/evidence|research/advisories)"
 _ALLOWED_PATHS = tuple(
     re.compile(pattern)
     for pattern in (

@@ -59,6 +59,9 @@ class Model(BaseModel):
 class Request(Model):
     """Omit optional arguments. Explicit null could otherwise remove a constraint."""
 
+    def applied(self) -> dict[str, Any]:
+        return self.model_dump(mode="json", exclude_none=True)
+
     @model_validator(mode="before")
     @classmethod
     def _reject_null(cls, value: Any) -> Any:
@@ -105,6 +108,32 @@ class Page(Model):
     total: int | None = Field(ge=0)
     has_more: bool | None
     next_cursor: str | None
+
+
+class RevisionPage(Model):
+    """Position and continuation checks shared by both directions of evidence lookup."""
+
+    limit: int = Field(ge=1)
+    revision: Revision
+    start: int = Field(ge=0)
+    total: int = Field(ge=0)
+    next_cursor: Cursor | None
+
+    def check_position(self, limit: int, cursor: str | None, received: int) -> None:
+        if self.limit != limit:
+            raise ValueError("Unexpected page size.")
+        if cursor is None:
+            if self.start != (1 if self.total else 0):
+                raise ValueError("Invalid first position.")
+        elif not 1 < self.start <= self.total or (self.start - 1) % limit:
+            raise ValueError("Invalid continuation position.")
+        remaining = self.total - max(0, self.start - 1)
+        if (
+            received != min(limit, remaining)
+            or bool(self.next_cursor) != (remaining > limit)
+            or (self.next_cursor and self.next_cursor == cursor)
+        ):
+            raise ValueError("Inconsistent evidence page.")
 
 
 class Omission(Model):
@@ -262,7 +291,9 @@ def bounded(
     output: type[Model],
 ) -> CallToolResult:
     """Size the two channels together. Never cut the finished text or a JSON sub-tree."""
-    applied = request.model_dump(mode="json", exclude_none=True)
+    applied = request.applied()
+    restart = "Restart without a cursor and with a smaller limit."
+    search_recovery = restart
     for answer in answers:
         if not isinstance(answer.data, output):
             raise ValueError("Unexpected result type")
@@ -288,7 +319,8 @@ def bounded(
         wire = _wire(result, _text(answer))
         if len(wire.model_dump_json()) <= limit:
             return wire
-    restart = "Restart without a cursor and with a smaller limit."
+        if "publication_url" in applied and len(data["items"]) <= 1:
+            search_recovery = "Check the configured output budget."
     evidence_recovery = "One complete result exceeds the output budget."
     if applied.get("limit", 1) > 1:
         evidence_recovery = (
@@ -302,7 +334,7 @@ def bounded(
         "too_large",
         "The complete answer exceeds the output limit.",
         {
-            "search_advisories": restart,
+            "search_advisories": search_recovery,
             "get_statistics": "Request a shorter interval.",
             "list_evidence": evidence_recovery,
             "get_advisory": "Request fewer sections using include.",
