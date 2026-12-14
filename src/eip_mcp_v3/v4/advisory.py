@@ -223,12 +223,19 @@ class _SSVC(Model):
     refs: list[str]
 
 
-class _Signals(Model):
+class Catalogs(Model):
     cisa_kev: _Listing
     vulncheck_kev: _Listing
+
+
+class Observations(Model):
     reported_exploitation: _Observed
     known_ransomware: _Observed
     ssvc: _SSVC | None
+
+
+class _Signals(Observations, Catalogs):
+    """Detail presents the catalog listings and source observations together."""
 
 
 class _Inventory(Model):
@@ -250,15 +257,27 @@ class _Reason(Model):
     supportingMedia: list[_Media] = Field(default_factory=list, exclude=True)
 
 
-class _Lifecycle(Model):
+class LifecycleStatus(Model):
     vulnerability_id: Text
     state: Text | None
     rejected: bool
     withdrawn: bool
     published_at: Timestamp | None
     modified_at: Timestamp | None
-    reasons: list[_Reason]
     refs: list[str]
+
+    def line(self) -> str:
+        return (
+            f"{span(self.vulnerability_id)} {span(self.state) or 'state absent'} rejected "
+            f"{span(self.rejected)}, withdrawn {span(self.withdrawn)}, "
+            f"published {span(self.published_at) or 'absent'}, "
+            f"modified {span(self.modified_at) or 'absent'} "
+            f"[{self.refs[0]}]"
+        )
+
+
+class _Lifecycle(LifecycleStatus):
+    reasons: list[_Reason]
 
 
 class AdvisoryData(_Identity):
@@ -313,9 +332,16 @@ def _with_refs(value: Any, refs: list[str]) -> dict[str, Any]:
 
 
 def _attributed(
-    raw: dict[str, Any], group: type[Model], sources: list[Source], lines: list[str]
+    raw: dict[str, Any],
+    group: type[Model],
+    sources: list[Source],
+    lines: list[str],
+    *,
+    exact: bool = False,
 ) -> Model:
     """Keep each selected measurement and all of its qualifiers in one cited row."""
+    if exact and (not isinstance(raw, dict) or raw.keys() != group.model_fields.keys()):
+        raise ValueError("Unexpected measurement group.")
     values: dict[str, Any] = {}
     for name in group.model_fields:
         item = _field(raw, name)
@@ -334,7 +360,7 @@ def _attributed(
             raise ValueError("Contradictory signal.")
         refs = [] if negative else _cite(sources, provenance)
         values[name] = _with_refs({k: v for k, v in item.items() if k != "provenance"}, refs)
-    result = group.model_validate(values, extra="ignore")
+    result = group.model_validate(values, extra="forbid" if exact else "ignore")
     for key, row in result.model_dump().items():
         if row is None:
             lines.append(f"{key} absent.")
@@ -407,13 +433,7 @@ async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[
                 raise ValueError("Unrelated lifecycle record.")
             rows.append(row)
             media += sum(len(reason.supportingMedia) for reason in row.reasons)
-            lines.append(
-                f"{span(row.vulnerability_id)} {span(row.state) or 'state absent'} rejected "
-                f"{span(row.rejected)}, withdrawn {span(row.withdrawn)}, "
-                f"published {span(row.published_at) or 'absent'}, "
-                f"modified {span(row.modified_at) or 'absent'} "
-                f"[{refs[0]}]"
-            )
+            lines.append(row.line())
             lines.extend(f"Reason {inline(r.value)} [{refs[0]}]" for r in row.reasons)
         groups["lifecycle"] = rows
         if media:

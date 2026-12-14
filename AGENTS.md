@@ -208,7 +208,9 @@ wraps the result.
 - `__main__.py` - CLI entry point. stdio by default, HTTP behind a proxy.
 - `v4/` - opt-in research pilot. `server.py` owns discovery and dispatch,
   `result.py` validates shared evidence and size constraints, and the
-  search, advisory and statistics modules select and render each answer.
+  search, advisory, batch and statistics modules select and render each answer.
+  Resolve and compare use one read-only summary POST. Never emulate a
+  consistent comparison with separate detail requests.
   `tests/test_v4_live*.py` compares results with the same underlying read.
 - `server.py` - server construction, `TOOL_ORDER`, prompt and resource
   registration, and the per-tool parameter types.

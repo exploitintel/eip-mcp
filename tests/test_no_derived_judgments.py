@@ -24,13 +24,14 @@ from eip_mcp_v3 import (
     format_system,
 )
 from eip_mcp_v3.config import Settings
-from eip_mcp_v3.v4 import advisory, result, search
+from eip_mcp_v3.v4 import advisory, batch, result, search
 from eip_mcp_v3.v4 import statistics as v4_statistics
 from eip_mcp_v3.v4.server import create_v4_server
 from renderer_inventory import ALL_RENDERERS
 
 FORMAT_MODULES = (
     advisory,
+    batch,
     result,
     search,
     v4_statistics,
@@ -136,7 +137,7 @@ def test_the_guard_catches_a_score_rebuilt_under_a_new_name():
     )
 
 
-async def test_pilot_makes_no_quality_claim(trends, search_kev, research):
+async def test_pilot_makes_no_quality_claim(trends, search_kev, research, batch_cases):
     api = AsyncMock()
     pilot = create_v4_server(Settings("https://example.invalid"), api)
     for row in search_kev["items"]:
@@ -147,10 +148,11 @@ async def test_pilot_makes_no_quality_claim(trends, search_kev, research):
         "search_advisories": (search_kev, {"limit": search_kev["limit"]}),
         "get_advisory": (research, subject),
         "list_evidence": (research, {**subject, "family": "research"}),
+        **batch_cases,
     }
     assert set(calls) == {tool.name for tool in await pilot.list_tools()}
     for tool, (payload, args) in calls.items():
-        api.get.return_value = payload
+        (api.post if tool in batch_cases else api.get).return_value = payload
         wire = await pilot.call_tool(tool, args)
         assert not wire.is_error
         text = wire.content[0].text.lower()

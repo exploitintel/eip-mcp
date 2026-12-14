@@ -344,5 +344,9 @@ def bounded(
             "get_statistics": "Request a shorter interval.",
             "list_evidence": evidence_recovery,
             "get_advisory": "Request fewer sections using include.",
+            "resolve_advisories": "Submit fewer identifiers or check the output budget.",
+            "compare_advisories": (
+                "Request fewer fields or identifiers. Separate calls have separate reads."
+            ),
         }[tool],
     )

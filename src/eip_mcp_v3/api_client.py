@@ -52,6 +52,7 @@ _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # /api/v1/poc-download, which this project explicitly refuses to expose - is a
 # programming error in a later task and is refused before a request is built.
 _EVIDENCE_PATH = r"/api/v1/(?:vulnerabilities/[^/]+/evidence|research/advisories)"
+ADVISORY_SUMMARIES_PATH = "/api/v1/advisory-summaries"
 _ALLOWED_PATHS = tuple(
     re.compile(pattern)
     for pattern in (
@@ -59,6 +60,7 @@ _ALLOWED_PATHS = tuple(
         r"/api/v1/statistics",
         r"/api/v1/statistics/trends",
         r"/api/v1/vulnerabilities",
+        ADVISORY_SUMMARIES_PATH,
         _EVIDENCE_PATH,
         r"/api/v1/vulnerabilities/[^/]+/stix",
         r"/api/v1/vulnerabilities/[^/]+",
@@ -256,6 +258,8 @@ class EipApiClient:
         is_evidence = re.fullmatch(_EVIDENCE_PATH, path) is not None
         if is_evidence and method != "GET":
             raise ValueError("Evidence pages are GET only")
+        if path == ADVISORY_SUMMARIES_PATH and method != "POST":
+            raise ValueError("Advisory summaries are POST only")
         try:
             # One enthusiastic MCP client can issue many parallel tool calls. The
             # public API and PostgreSQL remain shared resources, so bound this

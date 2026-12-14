@@ -18,7 +18,7 @@ def load_fixture(name: str) -> dict:
 
 @pytest.fixture
 async def v4_live():
-    """Compare each answer with its own GET, even if the projection changes between calls."""
+    """Compare each answer with its own read, even if the projection changes between calls."""
 
     class RecordingAPI(EipApiClient):
         def __init__(self, settings):
@@ -28,6 +28,12 @@ async def v4_live():
         async def get(self, path, params=None):
             payload = await super().get(path, params)
             self.reads.append((path, deepcopy(params), deepcopy(payload)))
+            return payload
+
+        async def post(self, path, body):
+            assert path == "/api/v1/advisory-summaries"
+            payload = await super().post(path, body)
+            self.reads.append((path, deepcopy(body), deepcopy(payload)))
             return payload
 
     base = os.environ.get("EIP_MCP_TEST_API_BASE_URL", "").strip()
@@ -60,6 +66,45 @@ def research() -> dict:
 @pytest.fixture
 def rejected_vuln() -> dict:
     return load_fixture("vuln_rejected.json")
+
+
+@pytest.fixture
+def batch_cases(research, log4shell):
+    """Both batch operations over the same recorded identities, scores and totals."""
+    first, alias = research["identifiers"]
+    second = log4shell["identifier"]
+    ids = [alias.lower(), second, first, "CVE-2099-9999999999"]
+    outcomes = [
+        {
+            "position": i,
+            "input": ids[i],
+            "resolution": "resolved" if preferred else "unresolved",
+            "matched_identifier": ids[i].upper() if preferred else None,
+            "preferred_identifier": preferred,
+            "duplicate_of": 0 if i == 2 else None,
+        }
+        for i, preferred in enumerate([first, second, first, None])
+    ]
+    base = {"consistency": "repeatable_read", "outcomes": outcomes}
+    fields = ["cvss", "research_count", "reference_count"]
+    rows = [
+        {
+            "identifier": item["identifier"],
+            "cells": [
+                {"field": "cvss", "value": item["cvss"]},
+                {"field": "research_count", "value": item["research_resources"]["total"]},
+                {"field": "reference_count", "value": item["references"]["total"]},
+            ],
+        }
+        for item in (research, log4shell)
+    ]
+    return {
+        "resolve_advisories": (dict(base, fields=[], rows=[]), {"identifiers": ids}),
+        "compare_advisories": (
+            dict(base, fields=fields, rows=rows),
+            {"identifiers": ids, "fields": fields.copy()},
+        ),
+    }
 
 
 @pytest.fixture

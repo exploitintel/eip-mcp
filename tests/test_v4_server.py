@@ -22,7 +22,14 @@ from eip_mcp_v3.v4.result import Answer, Model, Source, _validate_selection, bou
 from eip_mcp_v3.v4.search import SearchPage, SearchRequest, search_advisories
 
 SETTINGS = Settings("https://example.invalid")
-NAMES = ["get_statistics", "search_advisories", "get_advisory", "list_evidence"]
+NAMES = [
+    "get_statistics",
+    "search_advisories",
+    "get_advisory",
+    "list_evidence",
+    "resolve_advisories",
+    "compare_advisories",
+]
 
 
 async def _catalog(client):
@@ -56,7 +63,7 @@ async def _catalog(client):
 
 
 async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
-    trends, search_kev, research
+    trends, search_kev, research, batch_cases
 ):
     params = StdioServerParameters(
         command=sys.executable,
@@ -71,6 +78,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
     for row in search_kev["items"]:
         row["title_source"] = "example"
     api.get.side_effect = [trends, search_kev, research, research]
+    api.post.side_effect = [payload for payload, _ in batch_cases.values()]
     pilot = server.create_v4_server(SETTINGS, api)
     cli._refuse_slash_redirects(pilot)
     app = pilot.streamable_http_app(
@@ -85,6 +93,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
         {"limit": search_kev["limit"]},
         {"identifier": research["identifier"]},
         {"identifier": research["identifier"], "family": "research"},
+        *(args for _, args in batch_cases.values()),
     ]
     async with (
         app.router.lifespan_context(app),
@@ -96,6 +105,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
         async with Client(transport, raise_exceptions=False) as client:
             assert await _catalog(client) == stdio
             api.get.assert_not_called()
+            api.post.assert_not_called()
             for tool, args in zip(stdio, arguments, strict=True):
                 wire = await client.call_tool(tool.name, args)
                 assert not wire.is_error, tool.name
@@ -112,6 +122,7 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
                 fields = tool.output_schema["properties"]["data"]["anyOf"][0]["required"]
                 assert set(result["data"]) == set(fields)
     assert api.get.await_count == 4
+    assert api.post.await_count == 2
     api.aclose.assert_not_called()
 
 
@@ -148,7 +159,7 @@ async def test_catalog_is_immutable_and_shutdown_closes_owned_client(monkeypatch
     with pytest.raises(MCPError, match="Unknown tool"):
         await pilot.call_tool("get_vulnerability", {})
     async with Client(pilot) as client:
-        assert len((await client.list_tools()).tools) == 4
+        assert [tool.name for tool in (await client.list_tools()).tools] == NAMES
     api.aclose.assert_awaited_once()
 
 
