@@ -103,11 +103,11 @@ second stdio server. Leave existing v3 clients on the default command.
 }
 ```
 
-Check that discovery reports `eip-research-v4` and only the four tools below.
+Check that discovery reports `eip-research-v4` and only the six tools below.
 The instructions include a SHA-256 digest of the ordered tool definitions.
 The pilot has no v3 prompts, resources, code access or exports. It requires a
 current read API with title attribution and research collections. Each tool
-uses at most one public GET. Separate calls may see different revisions.
+makes at most one API request. Separate calls may see different revisions.
 
 | Tool | Example arguments | Result |
 |---|---|---|
@@ -115,6 +115,8 @@ uses at most one public GET. Separate calls may see different revisions.
 | `list_evidence` | `{"identifier":"CVE-2021-44228","family":"references","mode":"page","limit":5}` | One page of whole cited rows in API order, or a prefix by default |
 | `search_advisories` | `{"filters":{"severity":["HIGH"],"cisa_kev":true},"limit":10}` | One page of IDs, available publication times and attributed titles |
 | `get_statistics` | `{"measure":"cve_publications","from_period":"2024-01-01","before_period":"2026-01-01"}` | Published monthly counts, data timestamp, population and any unreported months |
+| `resolve_advisories` | `{"identifiers":["ghsa-jfh8-c2jp-5v3q","CVE-2021-44228"]}` | One outcome per input with duplicate positions |
+| `compare_advisories` | `{"identifiers":["CVE-2021-44228","CVE-2024-0841"],"fields":["cvss","research_count"]}` | Ordered outcomes and selected facts per distinct visible advisory |
 
 For a known identifier, start with `get_advisory`. Both detail tools take an
 identifier or alias of 2 to 256 characters. Misspelled CVE and GHSA identifiers
@@ -214,6 +216,59 @@ for the 12 completed UTC months before the API projection month. Otherwise
 supply two month starts spanning 1 to 60 completed months. The lower bound is
 inclusive and the upper bound exclusive. This counts currently search-visible
 entities with a CVE and publication date. A missing month is unknown.
+
+### Resolve and compare advisory identities
+
+Pass 1 to 10 public CVE or GHSA strings to `resolve_advisories`. To compare
+facts, pass 2 to 10 identifiers and 1 to 6 distinct fields directly to
+`compare_advisories`. It resolves the inputs itself. Both tools require
+`POST /api/v1/advisory-summaries` on the configured API. Each call reads
+one database snapshot. `data.consistency` is `repeatable_read`. A later
+call cannot reopen that snapshot.
+
+```json
+{
+  "identifiers": ["ghsa-jfh8-c2jp-5v3q", "CVE-2021-44228", "CVE-2024-0841", "CVE-2099-9999999999"],
+  "fields": ["cvss", "weaknesses", "lifecycle", "research_count"]
+}
+```
+
+Read `data.outcomes` even when the overall state is `ok`. Each entry keeps
+the submitted spelling and zero-based position. `duplicate_of` names the
+first position for the same entity, including aliases. The first two
+inputs above name one advisory. Positions reflect input order only.
+
+- `resolved` and `excluded` both identify a unique match. Only a resolved
+  input gets a canonical path and participates in comparison. Direct
+  detail remains available for a known search-excluded record.
+- `ambiguous` means the submitted ID or its preferred destination matched
+  more than one entity before visibility checks.
+  `unresolved` means none matched. Repeats use the first matching input
+  position, ignoring case.
+- `invalid` applies to malformed strings including padded IDs. Only identical
+  invalid strings count as duplicates. A non-string or a string over 200
+  characters invalidates the whole request.
+
+`data.rows` is empty for resolution alone. Comparison returns one row per
+distinct resolved advisory, ordered by first input position. If only aliases
+of one advisory resolve, the single row cannot support a two-record comparison.
+Read `cells` in the requested field order.
+
+- `cvss` and `epss` keep the API-selected scores and qualifiers. Cite the
+  CVSS version. `catalogs` covers CISA and VulnCheck KEV. `signals` covers
+  reported exploitation, known ransomware and available CISA SSVC.
+- `weaknesses` carries cited CWE identifiers. `lifecycle` carries each
+  cited identifier, state, rejection and withdrawal flags and dates.
+  `not_reported` marks a missing score or an empty collection.
+  `too_many_claims` marks a collection above 25 claims. Both return a
+  null cell value. No claim prefix stands in for a complete comparison.
+- `research_count` counts directly associated reviewed resources.
+  `reference_count` counts advisory references. Both include records beyond
+  the detail prefix. Keep the two populations separate.
+
+If the complete batch exceeds the output ceiling, the tool returns
+`too_large`. Request fewer fields or identifiers. Results from separate
+requests cannot establish one consistent comparison.
 
 ### Reading a pilot result
 

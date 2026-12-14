@@ -99,11 +99,16 @@ Containerized Streamable HTTP operation is covered in the
 ### Optional local v4 advisory pilot
 
 From an environment installed from this checkout, run `eip-mcp --profile v4`
-to try four read-only tools for advisory search, briefs, cited evidence and
-monthly CVE publication counts. The pilot uses the same API and output
+to try read-only tools for advisory search, identity resolution, comparisons,
+briefs, cited evidence and monthly CVE publication counts. The pilot uses the same API and output
 ceiling. It has its own [request and result contract](https://github.com/exploitintel/eip-mcp/blob/main/docs/user-guide.md#v4-advisory-pilot).
 Selecting it affects only that process. The default and the `eip-mcp-v3`
 command stay on v3.
+
+Use `resolve_advisories` to reconcile a list of CVE and GHSA identifiers.
+Use `compare_advisories` to select facts for distinct advisories in one
+database snapshot. Both require an API supporting `POST /api/v1/advisory-summaries`.
+Each call preserves the input order, aliases, duplicates and unresolved cases.
 
 For a complete bibliography, use `list_evidence` with `mode="page"` on a
 server exposing the advisory evidence endpoint. Follow the returned cursor
