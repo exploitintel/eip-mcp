@@ -110,6 +110,10 @@ server exposing the advisory evidence endpoint. Follow the returned cursor
 one page at a time and restart if the revision changes. The default prefix
 continues to work with the existing detail endpoint.
 
+To go from a reviewed article to its public advisories, use
+`search_advisories` with `publication_url` on a server supporting reviewed
+publication lookup. EIP matches direct assignments without fetching the URL.
+
 ## What assistants can do
 
 The default v3 profile supports these workflows.

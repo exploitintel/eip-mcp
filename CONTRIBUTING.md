@@ -49,8 +49,9 @@ EIP_MCP_TEST_API_BASE_URL=https://exploit-intel.com \
 They must verify the meaning of returned parameters and fields, not merely a
 successful HTTP status.
 
-`tests/test_v4_live_pages.py` requires an API build with the advisory
-evidence endpoint. When testing ahead of a hosted rollout, set
+`tests/test_v4_live_pages.py` requires the advisory evidence endpoint.
+`tests/test_v4_live_publications.py` requires the reviewed publication
+lookup endpoint. When testing ahead of a hosted rollout, set
 `EIP_MCP_TEST_API_BASE_URL` to a server running that build. The tests follow
 bounded cursor chains and compare each response with the exact underlying GET.
 
