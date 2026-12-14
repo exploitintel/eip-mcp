@@ -171,6 +171,7 @@ async def test_direct_lookup_pages_preserve_identity_review_provenance_and_posit
     }
     for ref, row in zip(data["items"], page["items"], strict=True):
         assert ref["refs"] == ["s1"] and ref["title"]["refs"] == [title["key"]]
+        assert "poc_count" not in ref
         assert f"` {row['cve_id']} ` [s1] | preferred" in text
         assert f"` {row['title']} ` [{title['key']}]" in text
         for k in ("cve_id", "identifier"):

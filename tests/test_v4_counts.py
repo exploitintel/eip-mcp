@@ -73,6 +73,7 @@ async def test_count_request_contract_and_unsupported_options_never_reach_transp
             {"filters": dict(BOUNDS, published_before=None)},
             {"filters": dict(BOUNDS, cisa_kev=False)},
             {"filters": dict(BOUNDS, cisa_kev=1)},
+            {"filters": dict(BOUNDS, without_pocs=True)},
             {"filters": dict(BOUNDS, severity=["LOW", "LOW"])},
             {"filters": dict(BOUNDS, severity=["OTHER"])},
             {"filters": dict(BOUNDS, package="name")},
@@ -97,6 +98,8 @@ async def test_count_request_contract_and_unsupported_options_never_reach_transp
         for args in invalid:
             wire = await server.call_tool(TOOL, args)
             assert wire.is_error and wire.structured_content["state"] == "invalid", args
+            if isinstance(args.get("filters"), dict) and args["filters"].get("without_pocs"):
+                assert "without_pocs" not in wire.structured_content["issue"]["recovery"]
     finally:
         await api.aclose()
 

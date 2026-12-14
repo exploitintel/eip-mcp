@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from ..api_client import EipApiClient
-from .advisory import ReviewedPublication, Text
+from .advisory import Count, ReviewedPublication, Text
 from .result import (
     Answer,
     Cursor,
@@ -91,7 +91,7 @@ PublicationURL = Annotated[
 ]
 
 
-class SearchFilters(Request):
+class AdvisoryFilters(Request):
     model_config = ConfigDict(json_schema_extra={"dependentRequired": {"package": ["ecosystem"]}})
 
     vendor: Annotated[Name, Field(max_length=256)] | None = None
@@ -146,6 +146,27 @@ class SearchFilters(Request):
         return self
 
 
+class SearchFilters(AdvisoryFilters):
+    without_pocs: (
+        Annotated[
+            bool,
+            Field(
+                json_schema_extra={"const": True},
+                description="Only advisories with zero API-linked PoCs. "
+                "Returned rows include poc_count.",
+            ),
+        ]
+        | None
+    ) = None
+
+    @field_validator("without_pocs")
+    @classmethod
+    def zero_linked_pocs_only(cls, value: bool) -> bool:
+        if not value:
+            raise Invalid("Omit without_pocs to remove the linked PoC filter.")
+        return value
+
+
 class SearchRequest(Request):
     model_config = ConfigDict(
         json_schema_extra={
@@ -194,6 +215,9 @@ class _ApiRow(Model):
     title: str | None
     title_source: str | None
     title_provider: str | None
+    # Ordinary search does not use this API field. Validate it only for the
+    # zero-linked-PoC filter, where the result must prove the requested scope.
+    poc_count: Any = None
 
 
 class _ApiPage(Model):
@@ -279,6 +303,7 @@ class SearchItem(Model):
     identifier: str
     published: Timestamp | None
     title: Fact | None
+    poc_count: Count | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _Assignment(SearchItem):
@@ -296,7 +321,9 @@ class SearchPage(Model):
     page: Page
 
 
-def _render(page: SearchPage, sources: list[Source], *, show_titles: bool) -> list[str]:
+def _render(
+    page: SearchPage, sources: list[Source], *, show_titles: bool, without_pocs: bool
+) -> list[str]:
     if page.publication_url:
         lines = [
             f"Publication lookup for {span(page.publication_url)}.",
@@ -314,6 +341,8 @@ def _render(page: SearchPage, sources: list[Source], *, show_titles: bool) -> li
         ]
         if page.published_before:
             lines.append(f"Published strictly before {span(page.published_before)}.")
+        if without_pocs:
+            lines.append("Filtered to zero EIP-linked PoCs. Every returned row has count 0.")
     lines.append("Advisory publication may be a catalog date.")
     if not page.publication_url and show_titles and sources:
         lines.append(
@@ -357,6 +386,10 @@ async def search_advisories(api: EipApiClient, request: SearchRequest) -> Iterab
         params.update(params.pop("filters"))
         upstream = _ApiPage.model_validate(await api.get("/api/v1/vulnerabilities", params))
         upstream.check_window(request.filters)
+        if request.filters.without_pocs and any(
+            type(row.poc_count) is not int or row.poc_count != 0 for row in upstream.items
+        ):
+            raise ValueError("Search row does not confirm zero linked PoCs.")
     n = len(upstream.items)
     cursor = upstream.next_cursor
     if upstream.limit != request.limit or n > request.limit:
@@ -403,7 +436,12 @@ async def search_advisories(api: EipApiClient, request: SearchRequest) -> Iterab
             )
         else:
             items.append(
-                SearchItem(identifier=row.identifier, published=row.published_at, title=title)
+                SearchItem(
+                    identifier=row.identifier,
+                    published=row.published_at,
+                    title=title,
+                    poc_count=row.poc_count if request.filters.without_pocs else None,
+                )
             )
 
     page = SearchPage(
@@ -426,7 +464,13 @@ async def search_advisories(api: EipApiClient, request: SearchRequest) -> Iterab
     return (
         Answer(
             data=page,
-            lines=heading + _render(page, citations, show_titles=show),
+            lines=heading
+            + _render(
+                page,
+                citations,
+                show_titles=show,
+                without_pocs=request.filters.without_pocs is True,
+            ),
             sources=citations,
             revision=lookup.revision if lookup else None,
             empty=not items,

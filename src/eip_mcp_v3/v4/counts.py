@@ -11,13 +11,13 @@ from pydantic import Field, TypeAdapter, model_validator
 from ..api_client import ADVISORY_COUNTS_PATH, EipApiClient
 from ..text import one_line
 from .result import Answer, Invalid, Model, Request, Revision, Timestamp, span
-from .search import SearchFilters, Severity, check_publication_time, publication_time
+from .search import AdvisoryFilters, Severity, check_publication_time, publication_time
 
 GroupBy = Literal["none", "severity", "publication_month"]
 _TIMESTAMP = TypeAdapter(Timestamp)
 
 
-class CountFilters(SearchFilters):
+class CountFilters(AdvisoryFilters):
     published_from: Timestamp = Field(description="Inclusive publication time with a UTC offset.")
     published_before: Timestamp = Field(description="Exclusive upper bound, up to 366 days later.")
 

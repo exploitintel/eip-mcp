@@ -35,7 +35,7 @@ from .advisory import (
     list_evidence,
 )
 from .batch import BatchData, CompareRequest, ResolveRequest, compare_advisories, resolve_advisories
-from .counts import AdvisoryCounts, CountRequest, count_advisories
+from .counts import AdvisoryCounts, CountFilters, CountRequest, count_advisories
 from .result import Answer, Invalid, Model, Request, Result, bounded, failure
 from .search import SearchFilters, SearchPage, SearchRequest, search_advisories
 from .statistics import Statistics, StatisticsRequest, get_statistics
@@ -102,6 +102,7 @@ _OPERATIONS = (
         "For direct assignments to a reviewed article use publication_url (never fetched) "
         "with only limit and cursor. "
         "Repeat all other arguments unchanged with next_cursor as cursor. "
+        "Use filters.without_pocs=true for zero EIP-linked PoCs, with counts on those rows. "
         "For structured-only titles, try restarting with fewer rows if possible.",
     ),
     Operation(
@@ -172,6 +173,7 @@ _HINTS = {
     "for example 2024-02-01T00:00:00Z.",
     "filters.cwe": "Use CWE- followed by digits, for example CWE-79.",
     "filters.cisa_kev": "Use the boolean true for membership or omit the filter.",
+    "filters.without_pocs": "Use the boolean true for zero EIP-linked PoCs or omit the filter.",
     "group_by": "Choose none, severity or publication_month.",
     "measure": "Use cve_publications or omit measure.",
 }
@@ -184,16 +186,19 @@ def _validation_error(
     # arbitrary keys. Never forward raw inputs, validator messages or context.
     name = op.call.__name__
     fields = op.request.model_fields
+    filter_fields = (
+        CountFilters.model_fields if op.request is CountRequest else SearchFilters.model_fields
+    )
     field = location[0] if location else None
     label = field if isinstance(field, str) and field in fields else "arguments"
-    if label == "filters" and len(location) > 1 and location[1] in SearchFilters.model_fields:
+    if label == "filters" and len(location) > 1 and location[1] in filter_fields:
         label = f"filters.{location[1]}"
     if label == "arguments":
         hint = "Use only the documented arguments (" + ", ".join(fields) + ")."
     elif label == "filters" and op.request is CountRequest and len(location) == 1:
         hint = "Supply filters with published_from and published_before, up to 366 days apart."
     elif label == "filters":
-        hint = "Use a filters object with keys from " + ", ".join(SearchFilters.model_fields) + "."
+        hint = "Use a filters object with keys from " + ", ".join(filter_fields) + "."
     elif label == "identifiers" and op.request is CompareRequest:
         hint = (
             "Compare 2 to 10 CVE or GHSA strings, each at most 200 characters. "

@@ -213,7 +213,13 @@ a provider's motives or whether providers worked independently.
 For discovery, `search_advisories` takes optional `query`, `filters`, `sort`,
 `limit` and `cursor`. The nested filters are `vendor`, `product`, `ecosystem`,
 `package` (requires its ecosystem), `cwe`, `severity` (a list), `published_from`
-(inclusive), `published_before` (exclusive) and `cisa_kev` (true only).
+(inclusive), `published_before` (exclusive), `cisa_kev` and
+`without_pocs` (both true only).
+With `filters.without_pocs=true`, the API selects advisories with zero
+linked PoCs before pagination. Each returned row includes `poc_count=0`.
+This count matches the advisory's `pocs` total. It does not include
+advisory-embedded PoCs or writeups. Ordinary search rows omit the count.
+An API response missing the count or reporting another value is unavailable.
 Use timestamps with an offset and up to six fractional digits. Search
 accepts either date bound or both, with the end after the start. A bound
 excludes undated records. The tool requires the API to return the requested
