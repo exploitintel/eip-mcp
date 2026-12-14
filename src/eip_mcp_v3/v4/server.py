@@ -18,7 +18,13 @@ from pydantic import ValidationError
 from .. import __version__
 from ..api_client import EipApiClient
 from ..config import Settings
-from ..errors import ApiError, ApiInvalidRequest, ApiNotFound, ApiUnavailable
+from ..errors import (
+    ApiError,
+    ApiEvidenceRevisionChanged,
+    ApiInvalidRequest,
+    ApiNotFound,
+    ApiUnavailable,
+)
 from ..server import READ_ONLY, _discard_client
 from .advisory import (
     AdvisoryData,
@@ -101,8 +107,9 @@ _OPERATIONS = (
         EvidenceRequest,
         EvidenceData,
         list_evidence,
-        "Read a bounded prefix of references or reviewed research for an advisory. "
-        "Check omissions. A prefix has no continuation cursor.",
+        "Read cited references or reviewed research. The default prefix has no cursor. "
+        "Use mode='page' for a complete revision-bound page. Continue with the returned "
+        "cursor and all other arguments unchanged. Restart without a cursor if stale.",
     ),
 )
 _BY_NAME = {op.call.__name__: op for op in _OPERATIONS}
@@ -178,6 +185,14 @@ class ResearchServer(MCPServer):
             )
         except Invalid as error:
             return failure(name, observed, "invalid", str(error), "Check the published parameters.")
+        except ApiEvidenceRevisionChanged:
+            return failure(
+                name,
+                observed,
+                "stale",
+                "The evidence revision changed.",
+                "Restart without a cursor. Do not combine pages from different revisions.",
+            )
         except ApiInvalidRequest:
             return failure(
                 name,

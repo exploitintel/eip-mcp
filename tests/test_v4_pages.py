@@ -1,0 +1,252 @@
+"""One public evidence page per call, including the real client error boundary."""
+
+import httpx2
+import pytest
+from markdown_it import MarkdownIt
+
+from eip_mcp_v3.api_client import EipApiClient
+from eip_mcp_v3.config import Settings
+from eip_mcp_v3.text import inline
+from eip_mcp_v3.v4.server import create_v4_server
+
+REVISION = "sha256:" + "0123456789abcdef" * 4
+TOKEN = "``[link](https://example.invalid/)+/=._-"
+IDENTITY = ("identifier", "identifiers", "rejected", "withdrawn", "search_excluded")
+
+
+async def test_evidence_path_is_get_only():
+    def unexpected_request(request):
+        pytest.fail("A forbidden evidence request reached the transport")
+
+    api = EipApiClient(
+        Settings("https://example.invalid"), transport=httpx2.MockTransport(unexpected_request)
+    )
+    try:
+        with pytest.raises(ValueError, match="GET only"):
+            await api.post("/api/v1/vulnerabilities/CVE-2021-44228/evidence", {})
+    finally:
+        await api.aclose()
+
+
+def _page(detail, family="references", *, limit=5, offset=0):
+    field = "research_resources" if family == "research" else "references"
+    items = detail[field]["items"]
+    return {
+        **{key: detail[key] for key in IDENTITY},
+        "family": family,
+        "limit": limit,
+        "revision": REVISION,
+        "total": len(items),
+        "start": offset + 1 if items else 0,
+        "items": items[offset : offset + limit],
+        "next_cursor": TOKEN if len(items) > offset + limit else None,
+    }
+
+
+async def _call(payload, *, status=200, budget=40_000, **params):
+    seen = []
+
+    def handle(request):
+        seen.append(request)
+        return httpx2.Response(status, json=payload)
+
+    settings = Settings("https://example.invalid", max_output_chars=budget)
+    api = EipApiClient(settings, transport=httpx2.MockTransport(handle))
+    args = {"identifier": "CVE-2026-15409", "family": "references", "mode": "page", **params}
+    try:
+        wire = await create_v4_server(settings, api).call_tool("list_evidence", args)
+    finally:
+        await api.aclose()
+    assert len(wire.model_dump_json()) <= budget
+    result = wire.structured_content
+    if status == 200 and result["state"] == "invalid":
+        assert not seen
+    else:
+        (request,) = seen
+        assert request.method == "GET"
+        path = f"/api/v1/vulnerabilities/{args['identifier'].upper()}"
+        query = {}
+        if args["mode"] == "page":
+            path += "/evidence"
+            query = {"family": args["family"], "limit": str(args.get("limit", 5))}
+            if "cursor" in args:
+                query["cursor"] = args["cursor"]
+        assert request.url.path == path and dict(request.url.params) == query
+    if wire.is_error:
+        assert result["state"] == result["issue"]["code"]
+        assert result["data"] is result["applied"] is result["read"]["revision"] is None
+        assert not result["sources"] and not result["omissions"]
+    return result, wire.content[0].text
+
+
+async def test_alias_page_round_trip_keeps_full_citations_and_position(research):
+    alias = research["identifiers"][-1].lower()
+    args = {"identifier": alias, "family": "references", "mode": "page", "limit": 2}
+    items = []
+    for offset in (0, 2):
+        raw = _page(research, limit=2, offset=offset)
+        result, text = await _call(raw, **args)
+        assert result["state"] == "ok" and result["applied"] == args
+        assert result["read"]["revision"] == REVISION and REVISION in text
+        assert not result["omissions"]
+        data = result["data"]
+        assert data["requested"] == alias and alias in text
+        assert all(data[key] == raw[key] for key in IDENTITY)
+        assert data["canonical"] == "/vuln/" + raw["identifier"]
+        assert data["page"] == {
+            "mode": "cursor",
+            "start": offset + 1,
+            "total": 3,
+            "received": len(raw["items"]),
+            "represented": len(raw["items"]),
+            "has_more": offset == 0,
+            "next_cursor": raw["next_cursor"],
+        }
+        assert f"start {inline(offset + 1)}" in text
+        for item, source, row in zip(data["items"], result["sources"], raw["items"], strict=True):
+            assert item["refs"] == [source["key"]]
+            assert source["url"] == row["data"]["url"]
+            assert all(source[k] == v for k, v in row.items() if k != "data")
+            assert text.count(f"[{source['key']}]") == 2
+            items.append(item["content"])
+        if not offset:
+            args["cursor"] = data["page"]["next_cursor"]
+            tokens = MarkdownIt("commonmark").parse(text)
+            spans = [c for t in tokens for c in t.children or []]
+            assert any(c.type == "code_inline" and c.content == TOKEN for c in spans)
+            assert all(c.type != "link_open" for c in spans)
+        else:
+            assert TOKEN not in text
+    assert items == [row["data"] for row in research["references"]["items"]]
+
+
+async def test_research_page_retains_all_claims_attribution_and_default_limit(research):
+    result, text = await _call(_page(research, "research"), family="research")
+    assert result["state"] == "ok" and result["applied"]["limit"] == 5
+    (item,) = result["data"]["items"]
+    (raw,) = research["research_resources"]["items"]
+    (source,) = result["sources"]
+    assert item["refs"] == [source["key"]]
+    assert all(source[k] == v for k, v in raw["provenance"].items())
+    assert item["content"] == {
+        **{k: v for k, v in raw.items() if k != "provenance"},
+        "claims": [dict(c, refs=item["refs"]) for c in raw["claims"]],
+    }
+    for claim in raw["claims"]:
+        assert claim["statement"] in text and claim["support"] in text
+
+
+async def test_empty_evidence_page_is_revision_bound(log4shell):
+    raw = _page(log4shell, "research")
+    result, text = await _call(raw, identifier=raw["identifier"], family="research")
+    assert result["state"] == "empty" and result["read"]["revision"] == REVISION
+    page = result["data"]["page"]
+    assert page["start"] == page["total"] == page["received"] == page["represented"] == 0
+    assert page["next_cursor"] is None and not page["has_more"]
+    assert REVISION in text and not result["sources"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"mode": "prefix", "cursor": TOKEN},
+        {"mode": "cursor"},
+        {"cursor": None},
+        {"cursor": ""},
+        {"cursor": "x y"},
+        {"cursor": "a" * 2049},
+        {"revision": REVISION},
+        {"limit": False},
+    ],
+)
+async def test_invalid_navigation_never_reaches_api(changes):
+    result, _ = await _call({}, **changes)
+    assert result["state"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"family": "research"},
+        {"limit": 3},
+        {"identifiers": ["CVE-2000-1234"]},
+        {"identifier": "CVE-2000-1234"},
+        {"rejected": 0},
+        {"revision": "sha256:" + "A" * 64},
+        {"revision": "0" * 64},
+        {"revision": None},
+        {"start": 0},
+        {"start": 2},
+        {"total": 1},
+        {"total": 2},
+        {"next_cursor": None},
+        {"next_cursor": "bad token"},
+        {"next_cursor": "a" * 2049},
+        {"items": []},
+    ],
+)
+async def test_inconsistent_pages_fail_closed(research, change):
+    raw = _page(research, limit=2)
+    result, text = await _call(raw | change, limit=2)
+    assert result["state"] == "unavailable" and TOKEN not in text
+
+
+@pytest.mark.parametrize(
+    "start,cursor", [(1, "previous"), (2, "previous"), (3, TOKEN), (7, "prev")]
+)
+async def test_repeated_or_misaligned_continuation_fails_closed(log4shell, start, cursor):
+    raw = _page(log4shell, limit=2, offset=2)
+    raw.update(start=start, total=6)
+    result, _ = await _call(raw, identifier=raw["identifier"], limit=2, cursor=cursor)
+    assert result["state"] == "unavailable"
+
+
+async def test_invalid_later_row_prevents_any_cursor_or_partial_evidence(research):
+    page = _page(research, limit=2)
+    del page["items"][1]["pointer"]
+    result, _ = await _call(page, limit=2)
+    assert result["state"] == "unavailable"
+    page = _page(research, "research")
+    del page["items"][0]["claims"][0]["support"]
+    result, _ = await _call(page, family="research")
+    assert result["state"] == "unavailable"
+
+
+async def test_oversized_continuation_never_skips_a_row_or_exposes_a_cursor(research):
+    research["research_resources"]["items"] *= 5
+    raw = _page(research, "research", limit=2, offset=2)
+    result, text = await _call(raw, family="research", limit=2, cursor="previous", budget=16_000)
+    assert result["state"] == "too_large"
+    assert "without a cursor" in text and "smaller limit" in text
+    assert TOKEN not in text and "previous" not in text and REVISION not in text
+    single = _page(research, "research", limit=1)
+    result, _ = await _call(single, family="research", limit=1, budget=16_000)
+    assert result["state"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "status,body,args,state",
+    [
+        (409, {"detail": "evidence revision changed"}, {"cursor": TOKEN}, "stale"),
+        (409, {"detail": "evidence revision changed"}, {}, "unavailable"),
+        (409, {"detail": "evidence revision changed"}, {"mode": "prefix"}, "unavailable"),
+        (409, {"detail": "private conflict"}, {"cursor": TOKEN}, "unavailable"),
+        (409, {"detail": ["evidence revision changed"]}, {"cursor": TOKEN}, "unavailable"),
+        (
+            409,
+            {"detail": "evidence revision changed", "extra": 1},
+            {"cursor": TOKEN},
+            "unavailable",
+        ),
+        (404, {"detail": "Not Found"}, {}, "unavailable"),
+        (404, {"detail": "vulnerability not found"}, {}, "unresolved"),
+        (422, {"detail": "private cursor error"}, {"cursor": TOKEN}, "invalid"),
+    ],
+)
+async def test_evidence_error_scope_and_no_fallback(status, body, args, state):
+    result, text = await _call(body, status=status, **args)
+    assert result["state"] == state
+    assert "private" not in text and TOKEN not in text
+    if state == "stale":
+        assert not result["issue"]["retryable"]
+        assert "Restart without a cursor" in text and "different revisions" in text

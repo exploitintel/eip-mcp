@@ -18,6 +18,7 @@ from pydantic import (
 )
 from pydantic_core import CoreSchema
 
+from ..format_common import CURSOR_MAX_CHARS
 from ..text import UNTRUSTED_NOTE, inline
 
 
@@ -31,6 +32,8 @@ def _timestamp(value: str) -> str:
 
 
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:+-]{1,255}$")]
+Cursor = Annotated[str, Field(pattern=r"^[!-~]+$", max_length=CURSOR_MAX_CHARS)]
+Revision = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Timestamp = Annotated[
     str,
     Field(
@@ -96,6 +99,7 @@ class Fact(Model):
 
 class Page(Model):
     mode: Literal["cursor", "prefix"]
+    start: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
     received: int = Field(ge=0)
     represented: int = Field(ge=0)
     total: int | None = Field(ge=0)
@@ -121,13 +125,14 @@ class Answer:
     omissions: list[Omission] = field(default_factory=list)
     empty: bool = False
     data_as_of: str | None = None
+    revision: Revision | None = None
 
 
 class Read(Model):
     observed_at: str
     data_as_of: str | None = None
     consistency: Literal["single_read", "unknown"]
-    revision: None = None
+    revision: Revision | None = None
 
 
 class Issue(Model):
@@ -137,7 +142,7 @@ class Issue(Model):
     recovery: str
 
 
-Failure = Literal["invalid", "unresolved", "unavailable", "too_large"]
+Failure = Literal["invalid", "unresolved", "unavailable", "too_large", "stale"]
 
 
 class Result(Model):
@@ -269,7 +274,10 @@ def bounded(
             trust="untrusted-api-data",
             state="partial" if answer.omissions else "empty" if answer.empty else "ok",
             read=Read(
-                observed_at=observed, data_as_of=answer.data_as_of, consistency="single_read"
+                observed_at=observed,
+                data_as_of=answer.data_as_of,
+                consistency="single_read",
+                revision=answer.revision,
             ),
             applied=applied,
             data=data,
@@ -280,19 +288,23 @@ def bounded(
         wire = _wire(result, _text(answer))
         if len(wire.model_dump_json()) <= limit:
             return wire
+    restart = "Restart without a cursor and with a smaller limit."
+    evidence_recovery = "One complete result exceeds the output budget."
+    if applied.get("limit", 1) > 1:
+        evidence_recovery = (
+            restart
+            if applied.get("mode") == "page"
+            else "Try limit 1. If that also fails, check the output budget."
+        )
     return failure(
         tool,
         observed,
         "too_large",
         "The complete answer exceeds the output limit.",
         {
-            "search_advisories": "Restart without a cursor and with a smaller limit.",
+            "search_advisories": restart,
             "get_statistics": "Request a shorter interval.",
-            "list_evidence": (
-                "Try limit 1. If that also fails, check the output budget."
-                if applied.get("limit", 1) > 1
-                else "One complete result exceeds the output budget."
-            ),
+            "list_evidence": evidence_recovery,
             "get_advisory": "Request fewer sections using include.",
         }[tool],
     )

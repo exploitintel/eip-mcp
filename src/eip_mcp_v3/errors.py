@@ -11,6 +11,10 @@ class ApiNotFound(ApiError):
     """The requested vulnerability or artifact does not exist."""
 
 
+class ApiEvidenceRevisionChanged(ApiError):
+    """The API rejected an evidence cursor because its revision changed."""
+
+
 class ApiInvalidRequest(ApiError):
     """The API rejected the request parameters."""
 

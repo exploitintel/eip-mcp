@@ -1,23 +1,26 @@
-"""Single-read advisory briefs and ordered prefixes of the two public evidence families."""
+"""Single-read advisory briefs and cited evidence in API order."""
 
 from collections.abc import Iterable
 from datetime import date
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, Field, field_validator, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_validator
 
 from ..api_client import EipApiClient
 from ..text import inline
 from ..tools import _normalize_vulnerability_identifier
 from .result import (
     Answer,
+    Cursor,
     Fact,
     Identifier,
+    Invalid,
     Model,
     Omission,
     Page,
     Request,
+    Revision,
     Source,
     Timestamp,
     span,
@@ -57,8 +60,23 @@ class AdvisoryRequest(_DetailRequest):
 
 
 class EvidenceRequest(_DetailRequest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "if": {"required": ["cursor"]},
+            "then": {"required": ["mode"], "properties": {"mode": {"const": "page"}}},
+        }
+    )
+
     family: Family
-    limit: int = Field(default=5, ge=1, le=25, description="Prefix size. No cursor is available.")
+    mode: Literal["prefix", "page"] = "prefix"
+    limit: int = Field(default=5, ge=1, le=25)
+    cursor: Cursor | None = Field(default=None, description="Only for mode='page'.")
+
+    @model_validator(mode="after")
+    def cursor_scope(self) -> Self:
+        if self.cursor is not None and self.mode != "page":
+            raise Invalid("A cursor requires mode='page'.")
+        return self
 
 
 class _Collection(Model):
@@ -71,6 +89,32 @@ class _Collection(Model):
         if self.total < len(self.items) or self.truncated != (self.total > len(self.items)):
             raise ValueError("Inconsistent collection size.")
         return self
+
+
+class _EvidencePage(Model):
+    family: Family
+    limit: Count
+    revision: Revision
+    start: Count
+    total: Count
+    items: list[dict[str, Any]] = Field(max_length=25)
+    next_cursor: Cursor | None
+
+    def check(self, request: EvidenceRequest) -> None:
+        if self.family != request.family or self.limit != request.limit:
+            raise ValueError("Wrong evidence scope.")
+        if request.cursor is None:
+            if self.start != (1 if self.total else 0):
+                raise ValueError("Invalid first position.")
+        elif not 1 < self.start <= self.total or (self.start - 1) % self.limit:
+            raise ValueError("Invalid continuation position.")
+        remaining = self.total - max(0, self.start - 1)
+        if (
+            len(self.items) != min(self.limit, remaining)
+            or bool(self.next_cursor) != (remaining > self.limit)
+            or (self.next_cursor and self.next_cursor == request.cursor)
+        ):
+            raise ValueError("Inconsistent evidence page.")
 
 
 class _Identity(Model):
@@ -90,8 +134,16 @@ def _field(row: Any, key: str) -> Any:
     return row[key]
 
 
-async def _read(api: EipApiClient, identifier: str) -> tuple[dict[str, Any], _Identity, list[str]]:
-    raw = await api.get(f"/api/v1/vulnerabilities/{identifier.upper()}")
+async def _read(
+    api: EipApiClient, request: _DetailRequest
+) -> tuple[dict[str, Any], _Identity, list[str]]:
+    identifier = request.identifier
+    path = f"/api/v1/vulnerabilities/{identifier.upper()}"
+    if isinstance(request, EvidenceRequest) and request.mode == "page":
+        params = request.model_dump(exclude={"identifier", "mode"}, exclude_none=True)
+        raw = await api.get(f"{path}/evidence", params)
+    else:
+        raw = await api.get(path)
     preferred = _field(raw, "identifier")
     identity = _Identity(
         requested=identifier,
@@ -334,12 +386,16 @@ def _upstream(field: str, collection: _Collection, represented: int) -> Omission
         reason="api_prefix",
         available=collection.total,
         represented=represented,
-        recovery="No API continuation is available.",
+        recovery=(
+            "Start a new read with mode='page'."
+            if field in ("research", "references")
+            else "No API continuation is available."
+        ),
     )
 
 
 async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[Answer]:
-    raw, identity, lines = await _read(api, request.identifier)
+    raw, identity, lines = await _read(api, request)
     collections = {
         name: _Collection.model_validate(_field(raw, name), extra="ignore") for name in _COLLECTIONS
     }
@@ -536,9 +592,14 @@ def _research(item: dict[str, Any], sources: list[Source], lines: list[str]) -> 
 
 
 async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable[Answer]:
-    raw, identity, lines = await _read(api, request.identifier)
-    field = "research_resources" if request.family == "research" else "references"
-    collection = _Collection.model_validate(_field(raw, field), extra="ignore")
+    raw, identity, lines = await _read(api, request)
+    collection: _Collection | _EvidencePage
+    if request.mode == "page":
+        collection = _EvidencePage.model_validate(raw, extra="ignore")
+        collection.check(request)
+    else:
+        field = "research_resources" if request.family == "research" else "references"
+        collection = _Collection.model_validate(_field(raw, field), extra="ignore")
     items: list[_Item] = []
     sources: list[Source] = []
     boundaries = [(len(lines), 0)]
@@ -552,6 +613,33 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
             items.append(_Item(content=reference, refs=refs))
 
         boundaries.append((len(lines), len(sources)))
+
+    if isinstance(collection, _EvidencePage):
+        n = len(items)
+        page = Page(
+            mode="cursor",
+            start=collection.start,
+            received=n,
+            represented=n,
+            total=collection.total,
+            has_more=collection.next_cursor is not None,
+            next_cursor=collection.next_cursor,
+        )
+        data = EvidenceData(**identity.model_dump(), family=request.family, items=items, page=page)
+        lines.append(
+            f"{request.family} page - start {span(collection.start)}, {n} shown, "
+            f"{span(collection.total)} total. Revision {span(collection.revision)}."
+        )
+        if collection.next_cursor:
+            lines.append(
+                "Repeat mode='page', identifier, family and limit unchanged "
+                f"with cursor {span(collection.next_cursor)}"
+            )
+        return [
+            Answer(
+                data=data, lines=lines, sources=sources, empty=not n, revision=collection.revision
+            )
+        ]
 
     def prefixes() -> Iterable[Answer]:
         # A prefix has no cursor. Shrink only along complete, validated resource boundaries.
@@ -590,7 +678,7 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                 elif n < 25:
                     recovery = f"Retry with limit {min(received, 25)} if the output budget permits."
                 else:
-                    recovery = "The maximum prefix is 25. No continuation is available."
+                    recovery = "The maximum prefix is 25. Start a new read with mode='page'."
                 omissions.append(
                     Omission(
                         field=request.family,

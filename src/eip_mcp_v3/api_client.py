@@ -11,7 +11,13 @@ import httpx2
 
 from . import __version__
 from .config import Settings
-from .errors import ApiError, ApiInvalidRequest, ApiNotFound, ApiUnavailable
+from .errors import (
+    ApiError,
+    ApiEvidenceRevisionChanged,
+    ApiInvalidRequest,
+    ApiNotFound,
+    ApiUnavailable,
+)
 
 _USER_AGENT = f"eip-mcp/{__version__}"
 # A transport failure has to name the endpoint it failed against. "All connection
@@ -45,6 +51,7 @@ _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # server is allowed to reach is listed here; anything else - most importantly
 # /api/v1/poc-download, which this project explicitly refuses to expose - is a
 # programming error in a later task and is refused before a request is built.
+_EVIDENCE_PATH = r"/api/v1/vulnerabilities/[^/]+/evidence"
 _ALLOWED_PATHS = tuple(
     re.compile(pattern)
     for pattern in (
@@ -52,6 +59,7 @@ _ALLOWED_PATHS = tuple(
         r"/api/v1/statistics",
         r"/api/v1/statistics/trends",
         r"/api/v1/vulnerabilities",
+        _EVIDENCE_PATH,
         r"/api/v1/vulnerabilities/[^/]+/stix",
         r"/api/v1/vulnerabilities/[^/]+",
         r"/api/v1/vendors",
@@ -245,6 +253,9 @@ class EipApiClient:
         produced the same hang.
         """
         _check_path(path)
+        is_evidence = re.fullmatch(_EVIDENCE_PATH, path) is not None
+        if is_evidence and method != "GET":
+            raise ValueError("Evidence pages are GET only")
         try:
             # One enthusiastic MCP client can issue many parallel tool calls. The
             # public API and PostgreSQL remain shared resources, so bound this
@@ -266,7 +277,8 @@ class EipApiClient:
             raise ApiUnavailable(f"EIP API timed out at {self._target}: {_reason(exc)}") from exc
         except httpx2.HTTPError as exc:
             raise ApiUnavailable(f"EIP API unreachable at {self._target}: {_reason(exc)}") from exc
-        return self._parse(status_code, body)
+        evidence = kwargs.get("params") if is_evidence else None
+        return self._parse(status_code, body, evidence=evidence)
 
     async def _bounded_body(self, response: httpx2.Response) -> bytes:
         """Read one decoded response body with a hard memory ceiling."""
@@ -298,7 +310,9 @@ class EipApiClient:
         return bytes(body)
 
     @staticmethod
-    def _parse(status_code: int, body: bytes) -> dict[str, Any]:
+    def _parse(
+        status_code: int, body: bytes, *, evidence: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         if status_code == 200:
             try:
                 payload = json.loads(body)
@@ -314,11 +328,23 @@ class EipApiClient:
                     f"expected a JSON object, got {type(payload).__name__}"
                 )
             return payload
-        detail = ""
         try:
-            detail = _detail(json.loads(body))
+            payload = json.loads(body)
+            detail = _detail(payload)
         except ValueError:
+            payload = None
             detail = ""
+        if evidence is not None:
+            # A server without this route can also return a 404. Only the API's
+            # exact responses establish a missing advisory or a stale continuation.
+            if status_code == 404 and payload != {"detail": "vulnerability not found"}:
+                raise ApiError("Evidence route unavailable")
+            if (
+                status_code == 409
+                and evidence.get("cursor")
+                and payload == {"detail": "evidence revision changed"}
+            ):
+                raise ApiEvidenceRevisionChanged
         if status_code == 404:
             raise ApiNotFound(detail or "not found")
         if status_code in (400, 422):

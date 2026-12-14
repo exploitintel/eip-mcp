@@ -12,8 +12,19 @@ from pydantic import (
 )
 
 from ..api_client import EipApiClient
-from ..format_common import CURSOR_MAX_CHARS
-from .result import Answer, Fact, Identifier, Invalid, Model, Page, Request, Source, Timestamp, span
+from .result import (
+    Answer,
+    Cursor,
+    Fact,
+    Identifier,
+    Invalid,
+    Model,
+    Page,
+    Request,
+    Source,
+    Timestamp,
+    span,
+)
 
 Sort = Literal["published", "cvss", "epss"]
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]
@@ -25,7 +36,6 @@ def _strip(value: object) -> object:
 
 
 Name = Annotated[str, Field(min_length=1), BeforeValidator(_strip)]
-Cursor = Annotated[str, Field(pattern=r"^[!-~]+$", max_length=CURSOR_MAX_CHARS)]
 
 
 class SearchFilters(Request):

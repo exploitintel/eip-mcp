@@ -49,6 +49,11 @@ EIP_MCP_TEST_API_BASE_URL=https://exploit-intel.com \
 They must verify the meaning of returned parameters and fields, not merely a
 successful HTTP status.
 
+`tests/test_v4_live_pages.py` requires an API build with the advisory
+evidence endpoint. When testing ahead of a hosted rollout, set
+`EIP_MCP_TEST_API_BASE_URL` to a server running that build. The tests follow
+bounded cursor chains and compare each response with the exact underlying GET.
+
 An upstream Git revision can remove a named live test file. The wide-fence
 file-read case skips only after a successful complete API file inventory proves
 that its named file is absent; the independent oversized ExploitDB file case
