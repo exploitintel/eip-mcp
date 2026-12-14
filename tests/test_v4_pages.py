@@ -4,14 +4,12 @@ import httpx2
 import pytest
 from markdown_it import MarkdownIt
 
+from advisory_payloads import IDENTITY, REVISION, TOKEN
+from advisory_payloads import evidence_page as _page
 from eip_mcp_v3.api_client import EipApiClient
 from eip_mcp_v3.config import Settings
 from eip_mcp_v3.text import inline
 from eip_mcp_v3.v4.server import create_v4_server
-
-REVISION = "sha256:" + "0123456789abcdef" * 4
-TOKEN = "``[link](https://example.invalid/)+/=._-"
-IDENTITY = ("identifier", "identifiers", "rejected", "withdrawn", "search_excluded")
 
 
 async def test_evidence_path_is_get_only():
@@ -26,21 +24,6 @@ async def test_evidence_path_is_get_only():
             await api.post("/api/v1/vulnerabilities/CVE-2021-44228/evidence", {})
     finally:
         await api.aclose()
-
-
-def _page(detail, family="references", *, limit=5, offset=0):
-    field = "research_resources" if family == "research" else family
-    items = detail[field]["items"]
-    return {
-        **{key: detail[key] for key in IDENTITY},
-        "family": family,
-        "limit": limit,
-        "revision": REVISION,
-        "total": len(items),
-        "start": offset + 1 if items else 0,
-        "items": items[offset : offset + limit],
-        "next_cursor": TOKEN if len(items) > offset + limit else None,
-    }
 
 
 async def _call(payload, *, status=200, budget=40_000, **params):
@@ -65,12 +48,10 @@ async def _call(payload, *, status=200, budget=40_000, **params):
         (request,) = seen
         assert request.method == "GET"
         path = f"/api/v1/vulnerabilities/{args['identifier'].upper()}"
-        query = {}
-        if args["mode"] == "page":
-            path += "/evidence"
-            query = {"family": args["family"], "limit": str(args.get("limit", 5))}
-            if "cursor" in args:
-                query["cursor"] = args["cursor"]
+        path += "/evidence"
+        query = {"family": args["family"], "limit": str(args.get("limit", 5))}
+        if "cursor" in args:
+            query["cursor"] = args["cursor"]
         assert request.url.path == path and dict(request.url.params) == query
     if wire.is_error:
         assert result["state"] == result["issue"]["code"]
@@ -89,7 +70,9 @@ async def test_mcp_only_prefix_omissions_lead_to_a_fresh_page(research, family, 
         collection.update(items=collection["items"] * 4, total=4)
     alias = research["identifiers"][-1].lower()
     args = {"identifier": alias, "family": family}
-    prefix, text = await _call(research, **args, mode="prefix", limit=limit)
+    prefix, text = await _call(
+        _page(research, family, limit=limit), **args, mode="prefix", limit=limit
+    )
     assert prefix["state"] == "partial" and prefix["data"]["page"]["next_cursor"] is None
     (omission,) = prefix["omissions"]
     assert omission["field"] == family and omission["reason"] == reason
@@ -349,7 +332,7 @@ async def test_large_versions_move_intact_to_structured_then_fail_closed(researc
     args = {"family": "affected", "mode": mode, "limit": 1, "budget": 6500}
     versions = research["affected"]["items"][0]["data"]["versions"]
     versions["extension"] = "x" * 3000
-    payload = research if mode == "prefix" else _page(research, "affected", limit=1)
+    payload = _page(research, "affected", limit=1)
     result, text = await _call(payload, **args)
     assert result["state"] == ("partial" if mode == "prefix" else "ok")
     assert "Source fields in structured content" in text and "x" * 40 not in text
@@ -428,6 +411,7 @@ async def test_invalid_later_row_prevents_any_cursor_or_partial_evidence(researc
 
 async def test_oversized_continuation_never_skips_a_row_or_exposes_a_cursor(research):
     research["research_resources"]["items"] *= 5
+    research["research_resources"]["total"] = 5
     raw = _page(research, "research", limit=2, offset=2)
     result, text = await _call(raw, family="research", limit=2, cursor="previous", budget=16_000)
     assert result["state"] == "too_large"

@@ -16,6 +16,7 @@ from .errors import (
     ApiEvidenceRevisionChanged,
     ApiInvalidRequest,
     ApiNotFound,
+    ApiResponseTooLarge,
     ApiUnavailable,
 )
 
@@ -43,15 +44,14 @@ _ERROR_TEXT_MAX = 500
 
 # The API owns bounded research pages, not bulk corpus transfer. Refuse an
 # unexpectedly large decoded body before JSON parsing so a broken or hostile
-# upstream cannot turn one MCP call into unbounded process memory. The limit is
-# deliberately far above current API responses, including per-CVE STIX bundles.
+# upstream cannot turn one MCP call into unbounded process memory.
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 # The read-only boundary, enforced rather than described. Every endpoint this
 # server is allowed to reach is listed here; anything else - most importantly
 # /api/v1/poc-download, which this project explicitly refuses to expose - is a
 # programming error in a later task and is refused before a request is built.
-_EVIDENCE_PATH = r"/api/v1/(?:vulnerabilities/[^/]+/evidence|research/advisories)"
+_ADVISORY_READ_PATH = r"/api/v1/(?:vulnerabilities/[^/]+/(?:brief|evidence)|research/advisories)"
 ADVISORY_SUMMARIES_PATH = "/api/v1/advisory-summaries"
 ADVISORY_COUNTS_PATH = "/api/v1/vulnerabilities/counts"
 _ALLOWED_PATHS = tuple(
@@ -63,7 +63,7 @@ _ALLOWED_PATHS = tuple(
         r"/api/v1/vulnerabilities",
         ADVISORY_COUNTS_PATH,
         ADVISORY_SUMMARIES_PATH,
-        _EVIDENCE_PATH,
+        _ADVISORY_READ_PATH,
         r"/api/v1/vulnerabilities/[^/]+/stix",
         r"/api/v1/vulnerabilities/[^/]+",
         r"/api/v1/vendors",
@@ -257,9 +257,9 @@ class EipApiClient:
         produced the same hang.
         """
         _check_path(path)
-        is_evidence = re.fullmatch(_EVIDENCE_PATH, path) is not None
-        if is_evidence and method != "GET":
-            raise ValueError("Evidence pages are GET only")
+        is_advisory_read = re.fullmatch(_ADVISORY_READ_PATH, path) is not None
+        if is_advisory_read and method != "GET":
+            raise ValueError("Advisory reads are GET only")
         if path == ADVISORY_COUNTS_PATH and method != "GET":
             raise ValueError("Advisory counts are GET only")
         if path == ADVISORY_SUMMARIES_PATH and method != "POST":
@@ -275,7 +275,14 @@ class EipApiClient:
                 async with self._limiter():
                     async with self._client.stream(method, path, **kwargs) as response:
                         status_code = response.status_code
-                        body = await self._bounded_body(response)
+                        try:
+                            body = await self._bounded_body(response)
+                        except ApiResponseTooLarge:
+                            if status_code == 200:
+                                raise
+                            # Discard oversized error bodies. The status still carries
+                            # meaning, but cannot prove a missing advisory or stale page.
+                            body = b""
         except TimeoutError as exc:
             raise ApiUnavailable(
                 f"EIP API exceeded {_number_of_seconds(self._deadline_seconds)} at "
@@ -285,8 +292,8 @@ class EipApiClient:
             raise ApiUnavailable(f"EIP API timed out at {self._target}: {_reason(exc)}") from exc
         except httpx2.HTTPError as exc:
             raise ApiUnavailable(f"EIP API unreachable at {self._target}: {_reason(exc)}") from exc
-        evidence = kwargs.get("params") if is_evidence else None
-        return self._parse(status_code, body, evidence=evidence)
+        advisory = kwargs.get("params") if is_advisory_read else None
+        return self._parse(status_code, body, advisory=advisory)
 
     async def _bounded_body(self, response: httpx2.Response) -> bytes:
         """Read one decoded response body with a hard memory ceiling."""
@@ -302,7 +309,7 @@ class EipApiClient:
             except ValueError:
                 declared_size = -1
             if declared_size > _MAX_RESPONSE_BYTES:
-                raise ApiUnavailable(
+                raise ApiResponseTooLarge(
                     f"EIP API response at {self._target} exceeds the "
                     f"{_MAX_RESPONSE_BYTES:,}-byte safety limit"
                 )
@@ -310,7 +317,7 @@ class EipApiClient:
         body = bytearray()
         async for chunk in response.aiter_bytes():
             if len(body) + len(chunk) > _MAX_RESPONSE_BYTES:
-                raise ApiUnavailable(
+                raise ApiResponseTooLarge(
                     f"EIP API response at {self._target} exceeds the "
                     f"{_MAX_RESPONSE_BYTES:,}-byte safety limit"
                 )
@@ -319,7 +326,7 @@ class EipApiClient:
 
     @staticmethod
     def _parse(
-        status_code: int, body: bytes, *, evidence: dict[str, Any] | None = None
+        status_code: int, body: bytes, *, advisory: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         if status_code == 200:
             try:
@@ -342,14 +349,14 @@ class EipApiClient:
         except ValueError:
             payload = None
             detail = ""
-        if evidence is not None:
+        if advisory is not None:
             # A server without this route can also return a 404. Only the API's
             # exact responses establish a missing advisory or a stale continuation.
             if status_code == 404 and payload != {"detail": "vulnerability not found"}:
-                raise ApiError("Evidence route unavailable")
+                raise ApiError("Advisory route unavailable")
             if (
                 status_code == 409
-                and evidence.get("cursor")
+                and advisory.get("cursor")
                 and payload == {"detail": "evidence revision changed"}
             ):
                 raise ApiEvidenceRevisionChanged

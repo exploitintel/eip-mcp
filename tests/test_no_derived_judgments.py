@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from markdown_it import MarkdownIt
 
+from advisory_payloads import brief, evidence_page
 from eip_mcp_v3 import format as fmt
 from eip_mcp_v3 import (
     format_artifact,
@@ -149,8 +150,8 @@ async def test_pilot_makes_no_quality_claim(
     calls = {
         "get_statistics": (trends, {"measure": "cve_publications"}),
         "search_advisories": (search_kev, {"limit": search_kev["limit"]}),
-        "get_advisory": (research, subject),
-        "list_evidence": (research, {**subject, "family": "research"}),
+        "get_advisory": (brief(research), subject),
+        "list_evidence": (evidence_page(research, "research"), {**subject, "family": "research"}),
         **batch_cases,
         "count_advisories": (
             advisory_counts,

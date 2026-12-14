@@ -296,21 +296,40 @@ def _text(answer: Answer) -> str:
 _CHECK_BUDGET = "Check the configured output budget."
 
 
-def _size_recovery(tool: str, applied: dict[str, Any], data: dict[str, Any]) -> str:
+def size_recovery(tool: str, applied: dict[str, Any], data: dict[str, Any] | None = None) -> str:
     """Only suggest reductions that are available for this request."""
+    # No projected data exists when the HTTP response itself exceeded the cap.
+    fallback = (
+        _CHECK_BUDGET
+        if data is not None
+        else "This read cannot be reduced further. Use another source or report the size limit."
+    )
     if tool in {"search_advisories", "list_evidence"}:
-        if applied["limit"] == 1 or data["page"]["received"] <= 1:
-            return _CHECK_BUDGET
+        if applied["limit"] == 1 or (data is not None and data["page"]["received"] <= 1):
+            return fallback
         if applied.get("mode") == "prefix":
+            if data is None:
+                return "Request a smaller prefix with limit 1."
             return "Try limit 1. If that also fails, check the output budget."
         return "Restart without a cursor and with a smaller limit."
-    if tool == "get_statistics" and len(data["points"]) + len(data["gaps"]) > 1:
+    if (
+        tool == "get_statistics"
+        and data is not None
+        and len(data["points"]) + len(data["gaps"]) > 1
+    ):
         return "Request a shorter interval."
     if tool == "count_advisories" and applied["group_by"] != "none":
+        if data is None:
+            return "Omit group_by if a total is enough."
         return "Omit group_by if a total is enough, or check the configured output budget."
     if tool == "get_advisory" and len(applied["include"]) > 1:
+        # Both groups read the same exploitation field but render independently.
+        if data is None and set(applied["include"]) == {"signals", "inventory"}:
+            return fallback
         return "Request fewer sections using include."
     if tool == "resolve_advisories" and len(applied["identifiers"]) > 1:
+        if data is None:
+            return "Submit fewer identifiers."
         return "Submit fewer identifiers or check the output budget."
     if tool == "compare_advisories":
         options = []
@@ -320,7 +339,7 @@ def _size_recovery(tool: str, applied: dict[str, Any], data: dict[str, Any]) -> 
             options.append("identifiers")
         if options:
             return f"Request fewer {' or '.join(options)}. Separate calls have separate reads."
-    return _CHECK_BUDGET
+    return fallback
 
 
 def bounded(
@@ -359,7 +378,7 @@ def bounded(
         wire = _wire(result, _text(answer))
         if len(wire.model_dump_json()) <= limit:
             return wire
-        recovery = _size_recovery(tool, applied, data)
+        recovery = size_recovery(tool, applied, data)
     return failure(
         tool,
         observed,
