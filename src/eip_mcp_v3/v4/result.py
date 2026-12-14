@@ -95,7 +95,7 @@ class Fact(Model):
 
 
 class Page(Model):
-    mode: Literal["cursor", "prefix", "complete"]
+    mode: Literal["cursor", "prefix"]
     received: int = Field(ge=0)
     represented: int = Field(ge=0)
     total: int | None = Field(ge=0)
@@ -221,13 +221,12 @@ def _validate_selection(data: dict[str, Any], applied: dict[str, Any], answer: A
         if page["mode"] == "cursor":
             if page["received"] != n or bool(page["next_cursor"]) != page["has_more"]:
                 raise ValueError("Incomplete page")
-        elif page["next_cursor"] is not None or (
-            page["mode"] == "prefix"
-            and (
-                page["total"] is None
-                or page["total"] < page["received"]
-                or page["has_more"] != (page["total"] > n)
-            )
+        elif (
+            page["mode"] != "prefix"
+            or page["next_cursor"] is not None
+            or page["total"] is None
+            or page["total"] < page["received"]
+            or page["has_more"] != (page["total"] > n)
         ):
             raise ValueError("Unexpected continuation")
 

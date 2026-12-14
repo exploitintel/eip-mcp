@@ -182,6 +182,20 @@ async def test_read_failure_is_bounded_and_never_echoes_the_exception(exception,
         ({"items": [{"refs": ["s2"]}]}, {}),
         ({"family": "references"}, {"family": "research"}),
         ({"requested": "ID-B"}, {"identifier": "ID-A"}),
+        (
+            {
+                "items": [],
+                "page": {
+                    "mode": "complete",
+                    "represented": 0,
+                    "received": 1,
+                    "total": 1,
+                    "next_cursor": None,
+                    "has_more": False,
+                },
+            },
+            {},
+        ),
         ({"page": {"represented": 1, "received": 1}, "items": []}, {}),
         (
             {
