@@ -127,6 +127,10 @@ product or package statement with its own version data and source pointer.
 Use `mode="page"` on an API supporting this family to continue beyond the
 detail prefix.
 
+Use `list_evidence` with `family="score_claims"` and `mode="page"` to
+compare provider CVSS claims. Each page includes the API's selection rule.
+This family requires an API exposing provider claims on the evidence endpoint.
+
 To go from a reviewed article to its public advisories, use
 `search_advisories` with `publication_url` on a server supporting reviewed
 publication lookup. EIP matches direct assignments without fetching the URL.

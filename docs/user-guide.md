@@ -125,22 +125,26 @@ with an invalid format are refused before lookup. Direct lookup can include reje
 or search-excluded records. It does not establish alias uniqueness. By default
 the brief includes `summary`, `assessments`, `signals`, `lifecycle` and
 `inventory`. Choose a nonempty subset with `include`. Unselected sections are
-null. The `available` map always reports collection totals. Selected publication
+null. The `available` map reports detail collection totals. Provider CVSS
+claims have their own total on evidence pages. Selected publication
 can reflect a catalog date. Tracking has its own date. A false listing or
 observation records the absence of that signal in the response.
 
 Follow a claim with `list_evidence`. Choose `affected` for product and
-package statements, `research` for reviewed resources or `references`
-for source records. Each research claim keeps its URLs and
+package statements, `research` for reviewed resources, `references`
+for source records or `score_claims` for individual provider CVSS claims.
+Each research claim keeps its URLs and
 support label (`source_stated`, `reviewer_inferred` or `unresolved`).
 Both modes accept a `limit` of 1 to 25, default 5.
 
-- Omit `mode` or choose `"prefix"` for the start of the detail collection.
+- Omit `mode` or choose `"prefix"` for the start of a detail collection.
+  This option is unavailable for `score_claims`.
   Compare `data.page.total`, `data.page.received` from the API and
   `data.page.represented` in this answer. API, caller limit and output
   budget omissions are separate. Prefixes have no cursor. Increasing the
   limit requests a longer prefix from the beginning.
-- Choose `"page"` to read beyond the detail prefix. This requires the API's
+- Choose `"page"` for provider CVSS claims or to read beyond a detail
+  prefix. This requires the API's
   advisory evidence endpoint. Each call returns one complete page or an
   error. `data.page.mode` is `cursor`. `data.page.start` is the first row's
   one-based position, or zero for an empty collection. `read.revision`
@@ -171,6 +175,27 @@ these gaps visible and avoid inferring a patched release. The text points to
 the complete structured item when displaying a name would change its spelling
 or repeating the version JSON would exceed the output budget. A page that
 still cannot fit returns `too_large` without a continuation.
+
+To compare provider CVSS claims, use an API supporting `score_claims`.
+
+```json
+{"identifier":"CVE-2021-44228","family":"score_claims","mode":"page","limit":5}
+```
+
+Every page includes `data.selection.policy_revision` and `data.selection.rule`,
+even when the advisory has no claims. Each `data.items[]` links one claim to
+its own source and provider through `refs`. Equal scores or vectors can have
+separate citations. The total counts claims. A provider may be absent or
+may have multiple claims.
+
+Use `content.selected` to identify the API's choice. When claims exist,
+only the first row of the first page is selected. Keep `version`, `score`,
+`severity`, `vector`, `authority_role` and `claim_ordinal` together. A selected
+vector can have a null score, in which case the advisory brief has no
+numeric CVSS assessment. A reported zero is a score. Compare numeric scores
+only within the same reported version and cite the metrics that differ.
+The selection rule explains EIP's choice. The evidence does not establish
+a provider's motives or whether providers worked independently.
 
 For discovery, `search_advisories` takes optional `query`, `filters`, `sort`,
 `limit` and `cursor`. The nested filters are `vendor`, `product`, `ecosystem`,

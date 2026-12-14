@@ -146,6 +146,132 @@ async def test_empty_evidence_page_is_revision_bound(log4shell):
     assert REVISION in text and not result["sources"]
 
 
+def _score_page(*, offset=0, limit=3):
+    identifier = "CVE-2099-0001"
+
+    def claim(source, provider, role, ordinal, score, vector):
+        return {
+            "source": source,
+            "native_id": identifier,
+            "provider": provider,
+            "pointer": f"#/metrics/{ordinal}",
+            "record_key": None,
+            "fingerprint": None,
+            "data": {
+                "version": "3.1" if vector else None,
+                "score": score,
+                "vector": vector,
+                "severity": "NONE" if score == 0 else None,
+                "authority_role": role,
+                "claim_ordinal": ordinal,
+                "selected": provider == "A",
+            },
+        }
+
+    vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+    detail = {
+        "identifier": identifier,
+        "identifiers": [identifier],
+        "withdrawn": False,
+        "rejected": False,
+        "search_excluded": False,
+        "score_claims": {
+            "items": [
+                claim("nvd", "A", "primary", 0, 0.0, vector),
+                claim("cvelistV5", "B", "adp", 0, 0.0, vector),
+                claim("nvd", "C", "secondary", 1, None, vector),
+                claim("nvd", None, None, 2, 5.3, None),
+            ]
+        },
+    }
+    return _page(detail, "score_claims", limit=limit, offset=offset) | {
+        "selection": {"policy_revision": "eip-api-view-v46", "rule": "Reported selection rule"}
+    }
+
+
+async def test_score_claim_pages_keep_equal_claims_separate_and_preserve_nulls():
+    args = {"family": "score_claims", "limit": 3, "identifier": "CVE-2099-0001"}
+    for offset in (0, 3):
+        raw = _score_page(offset=offset)
+        result, text = await _call(raw, **args)
+        assert result["state"] == "ok" and result["read"]["revision"] == REVISION
+        data = result["data"]
+        assert data["selection"] == raw["selection"]
+        assert all(inline(v) in text for v in data["selection"].values())
+        assert data["page"]["total"] == 4
+        for item, source, row in zip(data["items"], result["sources"], raw["items"], strict=True):
+            assert item == {"content": row["data"], "refs": [source["key"]]}
+            assert all(source[k] == v for k, v in row.items() if k != "data")
+            assert text.count(f"[{source['key']}]") == 2
+        if not offset:
+            assert text.count("Selected claim") == 1 and text.count(inline(0.0)) == 2
+            assert "score absent" in text and data["page"]["next_cursor"] == TOKEN
+            args["cursor"] = TOKEN
+        else:
+            assert "Selected claim" not in text and "version absent" in text
+            assert data["page"]["next_cursor"] is None
+            raw["items"][0]["data"]["selected"] = True
+            result, _ = await _call(raw, **args)
+            assert result["state"] == "unavailable"
+
+
+async def test_selected_vector_without_score_and_hostile_values_stay_attributed():
+    raw = _score_page(limit=1)
+    hostile = "``` ![image](https://example.invalid/) <img src=x>"
+    raw["selection"]["rule"] = hostile
+    raw["items"][0]["provider"] = hostile
+    claim = raw["items"][0]["data"]
+    claim.update(vector=hostile, score=None, severity=None)
+    args = {"family": "score_claims", "limit": 1, "identifier": raw["identifier"]}
+    result, text = await _call(raw, **args)
+    assert result["state"] == "ok" and "Selected claim" in text and "score absent" in text
+    assert result["data"]["items"][0]["content"] == claim
+    tokens = MarkdownIt("commonmark").parse(text)
+    unsafe = {"link_open", "image", "html_inline", "html_block", "fence"}
+    assert not any(t.type in unsafe for token in tokens for t in (token, *(token.children or [])))
+    assert sum(t.content == hostile for token in tokens for t in token.children or []) == 3
+    claim["vector"] = "x" * 5000
+    result, text = await _call(raw, **args, budget=4096)
+    assert result["state"] == "too_large" and TOKEN not in text
+
+
+async def test_empty_score_claims_still_require_policy():
+    raw = _score_page()
+    raw.update(items=[], start=0, total=0, next_cursor=None)
+    args = {"family": "score_claims", "limit": 3, "identifier": raw["identifier"]}
+    result, _ = await _call(raw, **args)
+    assert result["state"] == "empty" and not result["sources"]
+    assert result["data"]["selection"] == raw.pop("selection")
+    result, _ = await _call(raw, **args)
+    assert result["state"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p["selection"].update(policy_revision="other"),
+        lambda p: p["selection"].update(rule=" "),
+        lambda p: p["items"][0]["data"].update(selected=False),
+        lambda p: p["items"][2]["data"].update(selected=True),
+        lambda p: p["items"][2]["data"].update(claim_ordinal=0),
+        lambda p: p["items"][2]["data"].update(claim_ordinal=-1),
+        lambda p: p["items"][2]["data"].update(vector=None),
+        lambda p: p["items"][2]["data"].update(score=10.1),
+        lambda p: p["items"][2]["data"].update(score="0"),
+        lambda p: p["items"][2]["data"].pop("severity"),
+        lambda p: p["items"][2].pop("provider"),
+        lambda p: p["items"][2].update(pointer=""),
+        lambda p: p["items"][2].update(fingerprint="unpublished"),
+        lambda p: p["items"][2].update(source="before"),
+    ],
+)
+async def test_invalid_score_claim_or_policy_rejects_entire_page(change):
+    raw = _score_page()
+    change(raw)
+    result, text = await _call(raw, family="score_claims", limit=3, identifier=raw["identifier"])
+    assert result["state"] == "unavailable" and TOKEN not in text
+
+
 async def test_affected_pages_preserve_mixed_version_schemes_and_source_boundaries(log4shell):
     args = {"identifier": log4shell["identifier"], "family": "affected", "limit": 5}
     rows = log4shell["affected"]["items"]

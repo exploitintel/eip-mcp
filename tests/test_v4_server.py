@@ -43,7 +43,11 @@ async def _catalog(client):
         assert t.output_schema["properties"]["tool"]["const"] == t.name
     assert tools[1].input_schema["$defs"]["SearchFilters"]["additionalProperties"] is False
     assert "published_before" in tools[1].input_schema["$defs"]["SearchFilters"]["properties"]
-    assert "affected" in tools[3].input_schema["properties"]["family"]["enum"]
+    evidence = tools[3].input_schema
+    assert {"affected", "score_claims"} <= set(evidence["properties"]["family"]["enum"])
+    assert {"properties": {"family": {"const": "score_claims"}}} in evidence["if"]["anyOf"]
+    assert evidence["then"] == {"required": ["mode"], "properties": {"mode": {"const": "page"}}}
+    assert "selection" in tools[3].output_schema["properties"]["data"]["anyOf"][0]["properties"]
     encoded = json.dumps(
         [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in tools],
         sort_keys=True,
