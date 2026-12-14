@@ -99,9 +99,23 @@ async def test_no_reported_points_preserves_scope_without_implying_zero(trends):
 
 
 @pytest.mark.parametrize(
+    "bounds", [{}, {"from_period": "2025-01-01", "before_period": "2025-04-01"}]
+)
+async def test_omitted_measure_preserves_the_explicit_series_and_applied_scope(trends, bounds):
+    api = TrendsAPI(trends)
+    implicit = await call(api, bounds)
+    explicit = await call(api, MEASURE | bounds)
+    assert api.paths == [TRENDS, TRENDS]
+    assert not implicit.is_error and implicit.content == explicit.content
+    assert implicit.structured_content["applied"] == MEASURE | bounds
+    for field in ("state", "applied", "data", "omissions", "sources"):
+        assert implicit.structured_content[field] == explicit.structured_content[field]
+
+
+@pytest.mark.parametrize(
     "arguments",
     [
-        {},
+        {"measure": None},
         {"measure": "unsupported"},
         dict(MEASURE, extra=True),
         dict(MEASURE, from_period="2026-02-01"),
@@ -171,6 +185,7 @@ async def test_full_sixty_months_or_a_non_advancing_size_error(trends):
     assert small.is_error
     assert small.structured_content["state"] == "too_large"
     assert small.structured_content["data"] is None
+    assert "shorter interval" in small.content[0].text
     assert len(small.model_dump_json()) <= 4_096
 
 

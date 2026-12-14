@@ -106,11 +106,18 @@ ceiling. It has its own [request and result contract](https://github.com/exploit
 Selecting it affects only that process. The default and the `eip-mcp-v3`
 command stay on v3.
 
+For one advisory, request only the sections you need. For example,
+`include=["assessments"]` returns selected scores with their sources.
+For a comparison, call `compare_advisories` directly. It resolves the
+inputs in the same read.
+
 Use `count_advisories` to count distinct public advisories in a publication
 interval of up to 366 days. Select severity or UTC month groups if needed.
 The API must support `GET /api/v1/vulnerabilities/counts`. Use the same
 `published_from` and `published_before` filters in `search_advisories` to
 inspect records. The start is inclusive and the end is exclusive.
+For monthly CVE publications, call `get_statistics` with no arguments for
+the 12 completed UTC months before the API projection month.
 
 Use `resolve_advisories` to reconcile a list of CVE and GHSA identifiers.
 Use `compare_advisories` to select facts for distinct advisories in one

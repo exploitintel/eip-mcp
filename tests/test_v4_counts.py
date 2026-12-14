@@ -210,5 +210,10 @@ async def test_inconsistent_count_is_not_data(advisory_counts, change):
 
 async def test_oversize_never_drops_applied_filters_or_groups(advisory_counts):
     filters = dict(BOUNDS, product="X" * 2048)
-    result, _ = await _call(dict(advisory_counts, filters=filters), filters=filters, budget=4096)
-    assert result["state"] == "too_large"
+    raw = dict(advisory_counts, filters=filters)
+    result, text = await _call(raw, filters=filters, budget=4096)
+    assert result["state"] == "too_large" and "Omit group_by" in text
+    raw.update(group_by="none", groups=[], missing=0)
+    result, text = await _call(raw, filters=filters, group_by=None, budget=4096)
+    assert result["state"] == "too_large" and "output budget" in text
+    assert "group_by" not in text

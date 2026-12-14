@@ -464,7 +464,16 @@ async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[
     shown = tuple(available) if "inventory" in groups else ("references", "research_resources")
     lines.append("Available " + ", ".join(f"{k} {span(available[k])}" for k in shown))
     data = AdvisoryData(**identity.model_dump(), available=available, **groups)
-    return [Answer(data=data, lines=lines, sources=sources, omissions=omissions)]
+    navigation = (
+        "Use list_evidence with this identifier, mode='page' and family='affected', "
+        "'references', 'research' (research_resources) or 'score_claims' (separate CVSS total). "
+        "Other counts, including weaknesses, have no evidence page."
+    )
+    # Navigation is optional. Never displace a fact or its source to make room.
+    return (
+        Answer(data=data, lines=display, sources=sources, omissions=omissions)
+        for display in ([*lines, navigation], lines)
+    )
 
 
 def _url(value: str) -> str:
@@ -814,16 +823,19 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                         reason="mcp_budget",
                         available=len(items),
                         represented=n,
-                        recovery="Larger selections exceeded the budget for this request.",
+                        recovery="Restart with mode='page', limit=1.",
                     )
                 )
             if len(items) < received:
                 if n < len(items):
                     recovery = "A higher output budget may allow more rows."
-                elif n < 25:
+                elif n == 25:
+                    recovery = "The maximum prefix is 25. Start a new read with mode='page'."
+                elif collection.truncated:
+                    # The API omission already explains how to switch to paging.
                     recovery = f"Retry with limit {min(received, 25)} if the output budget permits."
                 else:
-                    recovery = "The maximum prefix is 25. Start a new read with mode='page'."
+                    recovery = f"Retry with mode='page', limit={n}."
                 omissions.append(
                     Omission(
                         field=request.family,
