@@ -28,7 +28,7 @@ from .result import (
 )
 
 Group = Literal["summary", "assessments", "signals", "lifecycle", "inventory"]
-Family = Literal["research", "references", "affected"]
+Family = Literal["research", "references", "affected", "score_claims"]
 Text = Annotated[str, Field(pattern=r"\S")]
 Count = Annotated[int, Field(ge=0)]
 
@@ -63,7 +63,12 @@ class AdvisoryRequest(_DetailRequest):
 class EvidenceRequest(_DetailRequest):
     model_config = ConfigDict(
         json_schema_extra={
-            "if": {"required": ["cursor"]},
+            "if": {
+                "anyOf": [
+                    {"required": ["cursor"]},
+                    {"properties": {"family": {"const": "score_claims"}}},
+                ]
+            },
             "then": {"required": ["mode"], "properties": {"mode": {"const": "page"}}},
         }
     )
@@ -75,6 +80,8 @@ class EvidenceRequest(_DetailRequest):
 
     @model_validator(mode="after")
     def cursor_scope(self) -> Self:
+        if self.family == "score_claims" and self.mode != "page":
+            raise Invalid("CVSS claims require mode='page'.")
         if self.cursor is not None and self.mode != "page":
             raise Invalid("A cursor requires mode='page'.")
         return self
@@ -489,6 +496,14 @@ class _Reference(Model):
     tags: list[str]
 
 
+def _statement_value(value: str | None) -> str:
+    if value is None:
+        return "absent"
+    if not value or one_line(value, max_len=len(value)) != value:
+        return "see structured content"
+    return span(value)
+
+
 class _Affected(Model):
     vendor: str | None
     product: str | None
@@ -499,15 +514,8 @@ class _Affected(Model):
     def lines(self, key: str) -> tuple[str, str]:
         # These fields belong to one API statement. Never combine adjacent
         # products, packages, statuses or version schemes.
-        def display(value: str | None) -> str:
-            if value is None:
-                return "absent"
-            if not value or one_line(value, max_len=len(value)) != value:
-                return "see structured content"
-            return span(value)
-
         identity = ", ".join(
-            f"{field} {display(getattr(self, field))}"
+            f"{field} {_statement_value(getattr(self, field))}"
             for field in ("vendor", "product", "ecosystem", "package_name")
         )
         line = f"Affected statement [{key}] - {identity}."
@@ -597,8 +605,43 @@ class _Research(ReviewedPublication):
         return self
 
 
+class _Selection(Model):
+    policy_revision: Literal["eip-api-view-v46"]
+    rule: Text
+
+
+class _Score(Model):
+    version: Text | None
+    score: float | None = Field(ge=0, le=10)
+    severity: Text | None
+    vector: Text | None
+    authority_role: Text | None
+    selected: bool
+    claim_ordinal: Count
+
+    def line(self, key: str) -> str:
+        label = "Selected claim" if self.selected else "Other claim"
+        score = "absent" if self.score is None else span(self.score)
+        return (
+            f"{label} [{key}] - CVSS version {_statement_value(self.version)}, score {score}, "
+            f"severity {_statement_value(self.severity)}, "
+            f"role {_statement_value(self.authority_role)}, "
+            f"vector {_statement_value(self.vector)}."
+        )
+
+
+class _ScoreClaim(Model):
+    source: Text
+    native_id: Text
+    pointer: Text
+    provider: Text | None
+    record_key: None
+    fingerprint: None
+    data: _Score
+
+
 class _Item(Model):
-    content: _Research | _Reference | _Affected
+    content: _Research | _Reference | _Affected | _Score
     refs: list[str]
 
 
@@ -606,6 +649,40 @@ class EvidenceData(_Identity):
     family: Family
     items: list[_Item]
     page: Page
+    selection: _Selection | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _scores(
+    page: _EvidencePage, selection: _Selection, sources: list[Source], lines: list[str]
+) -> list[_Item]:
+    lines.append(
+        f"CVSS selection policy {span(selection.policy_revision)}. "
+        f"Rule {_statement_value(selection.rule)}."
+    )
+    lines.append("Compare numeric scores only within the same reported CVSS version.")
+    items: list[_Item] = []
+    seen: set[tuple[str, str, int]] = set()
+    previous = None
+    for position, item in enumerate(page.items, start=page.start):
+        claim = _ScoreClaim.model_validate(item)
+        score = claim.data
+        if score.score is None and score.vector is None:
+            raise ValueError("Missing CVSS evidence.")
+        # Only position one is selected. The rest follow the API's source key order.
+        key = (claim.source, claim.native_id, score.claim_ordinal)
+        if (
+            score.selected != (position == 1)
+            or key in seen
+            or (previous is not None and key <= previous)
+        ):
+            raise ValueError("Inconsistent CVSS claims.")
+        seen.add(key)
+        if not score.selected:
+            previous = key
+        refs = _cite(sources, claim.model_dump(exclude={"data"}))
+        lines.append(score.line(refs[0]))
+        items.append(_Item(content=score, refs=refs))
+    return items
 
 
 def _research(item: dict[str, Any], sources: list[Source], lines: list[str]) -> _Item:
@@ -646,23 +723,28 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
     sources: list[Source] = []
     compact = lines.copy()
     boundaries = [(len(lines), 0)]
-    for item in collection.items[: request.limit]:
-        if request.family == "research":
-            items.append(_research(item, sources, lines))
-        elif request.family == "affected":
-            statement = _Affected.model_validate(_field(item, "data"))
-            refs = _claim(item, sources)
-            full, brief = statement.lines(refs[0])
-            lines.append(full)
-            compact.append(brief)
-            items.append(_Item(content=statement, refs=refs))
-        else:
-            reference = _Reference.model_validate(_field(item, "data"), extra="ignore")
-            refs = _claim(item, sources, url=reference.url)
-            lines.append(f"Reference {span(reference.name or reference.url)} [{refs[0]}]")
-            items.append(_Item(content=reference, refs=refs))
+    selection = None
+    if isinstance(collection, _EvidencePage) and request.family == "score_claims":
+        selection = _Selection.model_validate(_field(raw, "selection"))
+        items = _scores(collection, selection, sources, lines)
+    else:
+        for item in collection.items[: request.limit]:
+            if request.family == "research":
+                items.append(_research(item, sources, lines))
+            elif request.family == "affected":
+                statement = _Affected.model_validate(_field(item, "data"))
+                refs = _claim(item, sources)
+                full, brief = statement.lines(refs[0])
+                lines.append(full)
+                compact.append(brief)
+                items.append(_Item(content=statement, refs=refs))
+            else:
+                reference = _Reference.model_validate(_field(item, "data"), extra="ignore")
+                refs = _claim(item, sources, url=reference.url)
+                lines.append(f"Reference {span(reference.name or reference.url)} [{refs[0]}]")
+                items.append(_Item(content=reference, refs=refs))
 
-        boundaries.append((len(lines), len(sources)))
+            boundaries.append((len(lines), len(sources)))
 
     def render(end: int, footer: list[str]) -> Iterable[list[str]]:
         yield [*lines[:end], *footer]
@@ -682,7 +764,13 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
             has_more=collection.next_cursor is not None,
             next_cursor=collection.next_cursor,
         )
-        data = EvidenceData(**identity.model_dump(), family=request.family, items=items, page=page)
+        data = EvidenceData(
+            **identity.model_dump(),
+            family=request.family,
+            items=items,
+            page=page,
+            selection=selection,
+        )
         footer = [
             f"{request.family} page - start {span(collection.start)}, {n} shown, "
             f"{span(collection.total)} total. Revision {span(collection.revision)}."

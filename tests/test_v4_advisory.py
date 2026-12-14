@@ -38,6 +38,8 @@ async def _call(detail, *, budget=40000, **arguments):
         {"include": ["history"]},
         {"family": "other"},
         {"family": "research", "cursor": "token"},
+        {"family": "score_claims"},
+        {"family": "score_claims", "mode": "prefix"},
         {"family": "references", "limit": 0},
         {"family": "references", "limit": 26},
         {"family": "references", "limit": True},
