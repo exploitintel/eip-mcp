@@ -127,15 +127,15 @@ def _field(row: Any, key: str) -> Any:
 
 
 async def _read(
-    api: EipApiClient, request: _DetailRequest
+    api: EipApiClient, request: AdvisoryRequest | EvidenceRequest
 ) -> tuple[dict[str, Any], _Identity, list[str]]:
     identifier = request.identifier
     path = f"/api/v1/vulnerabilities/{identifier.upper()}"
-    if isinstance(request, EvidenceRequest) and request.mode == "page":
+    if isinstance(request, EvidenceRequest):
         params = request.model_dump(exclude={"identifier", "mode"}, exclude_none=True)
         raw = await api.get(f"{path}/evidence", params)
     else:
-        raw = await api.get(path)
+        raw = await api.get(f"{path}/brief", {"include": request.include})
     preferred = _field(raw, "identifier")
     identity = _Identity(
         requested=identifier,
@@ -398,26 +398,12 @@ _COLLECTIONS = (
 )
 
 
-def _upstream(field: str, collection: _Collection, represented: int) -> Omission:
-    return Omission(
-        field=field,
-        reason="api_prefix",
-        available=collection.total,
-        represented=represented,
-        recovery=(
-            "Start a new read with mode='page'."
-            if field in ("research", "references", "affected")
-            else "No API continuation is available."
-        ),
-    )
-
-
 async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[Answer]:
     raw, identity, lines = await _read(api, request)
-    collections = {
-        name: _Collection.model_validate(_field(raw, name), extra="ignore") for name in _COLLECTIONS
-    }
-    available = {name: col.total for name, col in collections.items()}
+    counts = _field(raw, "available")
+    if not isinstance(counts, dict) or counts.keys() != set(_COLLECTIONS):
+        raise ValueError("Unexpected collection counts.")
+    available = {name: counts[name] for name in _COLLECTIONS}
     sources: list[Source] = []
     omissions: list[Omission] = []
     groups: dict[str, Any] = {}
@@ -429,7 +415,9 @@ async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[
         groups["signals"] = _attributed(_field(raw, "exploitation"), _Signals, sources, lines)
         lines.append("False means no such listing or observation in this response.")
     if "lifecycle" in request.include:
-        lifecycle = collections["lifecycle"]
+        lifecycle = _Collection.model_validate(_field(raw, "lifecycle"), extra="ignore")
+        if lifecycle.total != available["lifecycle"]:
+            raise ValueError("Inconsistent lifecycle total.")
         rows = []
         media = 0
         aliases = {alias.upper() for alias in identity.identifiers}
@@ -454,7 +442,15 @@ async def get_advisory(api: EipApiClient, request: AdvisoryRequest) -> Iterable[
                 )
             )
         if lifecycle.truncated:
-            omissions.append(_upstream("lifecycle", lifecycle, len(rows)))
+            omissions.append(
+                Omission(
+                    field="lifecycle",
+                    reason="api_prefix",
+                    available=lifecycle.total,
+                    represented=len(rows),
+                    recovery="No API continuation is available.",
+                )
+            )
     if "inventory" in request.include:
         counts = {k: _field(_field(raw, "exploitation"), k) for k in _Inventory.model_fields}
         inventory = _Inventory.model_validate(counts)
@@ -729,23 +725,18 @@ def _research(item: dict[str, Any], sources: list[Source], lines: list[str]) -> 
 
 async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable[Answer]:
     raw, identity, lines = await _read(api, request)
-    collection: _Collection | _EvidencePage
-    if request.mode == "page":
-        collection = _EvidencePage.model_validate(raw, extra="ignore")
-        collection.check(request)
-    else:
-        field = "research_resources" if request.family == "research" else request.family
-        collection = _Collection.model_validate(_field(raw, field), extra="ignore")
+    collection = _EvidencePage.model_validate(raw, extra="ignore")
+    collection.check(request)
     items: list[_Item] = []
     sources: list[Source] = []
     compact = lines.copy()
     boundaries = [(len(lines), 0)]
     selection = None
-    if isinstance(collection, _EvidencePage) and request.family == "score_claims":
+    if request.family == "score_claims":
         selection = _Selection.model_validate(_field(raw, "selection"))
         items = _scores(collection, selection, sources, lines)
     else:
-        for item in collection.items[: request.limit]:
+        for item in collection.items:
             if request.family == "research":
                 items.append(_research(item, sources, lines))
             elif request.family == "affected":
@@ -770,7 +761,7 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
         if request.family == "affected" and compact[:end] != lines[:end]:
             yield [*compact[:end], *footer]
 
-    if isinstance(collection, _EvidencePage):
+    if request.mode == "page":
         n = len(items)
         page = Page(
             mode="cursor",
@@ -823,7 +814,7 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                 f"{request.family} prefix - {n} shown, {received} received, "
                 f"{collection.total} total. No cursor."
             )
-            omissions = [_upstream(request.family, collection, n)] if collection.truncated else []
+            omissions = []
             if n < len(items):
                 omissions.append(
                     Omission(
@@ -834,23 +825,18 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                         recovery="Restart with mode='page', limit=1.",
                     )
                 )
-            if len(items) < received:
-                if n < len(items):
-                    recovery = "A higher output budget may allow more rows."
-                elif n == 25:
-                    recovery = "The maximum prefix is 25. Start a new read with mode='page'."
-                elif collection.truncated:
-                    # The API omission already explains how to switch to paging.
-                    recovery = f"Retry with limit {min(received, 25)} if the output budget permits."
-                else:
-                    recovery = f"Retry with mode='page', limit={n}."
+            if received < collection.total:
                 omissions.append(
                     Omission(
                         field=request.family,
                         reason="mcp_limit",
-                        available=received,
+                        available=collection.total,
                         represented=n,
-                        recovery=recovery,
+                        recovery=(
+                            "Read one row per page."
+                            if n < received
+                            else f"Start a new read with mode='page', limit={n}."
+                        ),
                     )
                 )
             for display in render(line_end, [status]):
@@ -860,6 +846,7 @@ async def list_evidence(api: EipApiClient, request: EvidenceRequest) -> Iterable
                     sources=sources[:source_end],
                     omissions=omissions,
                     empty=collection.total == 0,
+                    revision=collection.revision,
                 )
 
     return prefixes()

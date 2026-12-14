@@ -23,6 +23,7 @@ from ..errors import (
     ApiEvidenceRevisionChanged,
     ApiInvalidRequest,
     ApiNotFound,
+    ApiResponseTooLarge,
     ApiUnavailable,
 )
 from ..server import READ_ONLY, _discard_client
@@ -36,7 +37,7 @@ from .advisory import (
 )
 from .batch import BatchData, CompareRequest, ResolveRequest, compare_advisories, resolve_advisories
 from .counts import AdvisoryCounts, CountFilters, CountRequest, count_advisories
-from .result import Answer, Invalid, Model, Request, Result, bounded, failure
+from .result import Answer, Invalid, Model, Request, Result, bounded, failure, size_recovery
 from .search import SearchFilters, SearchPage, SearchRequest, search_advisories
 from .statistics import Statistics, StatisticsRequest, get_statistics
 
@@ -310,6 +311,14 @@ class ResearchServer(MCPServer):
                 )
             return failure(
                 name, observed, "unavailable", "API route not found.", "Check API support."
+            )
+        except ApiResponseTooLarge:
+            return failure(
+                name,
+                observed,
+                "too_large",
+                "The API response exceeds the input size limit.",
+                size_recovery(name, request.applied()),
             )
         except ApiUnavailable:
             return failure(

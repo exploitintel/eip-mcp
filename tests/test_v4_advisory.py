@@ -6,16 +6,27 @@ from unittest.mock import AsyncMock
 import pytest
 from markdown_it import MarkdownIt
 
+from advisory_payloads import FIELDS, REVISION, TOKEN, brief, evidence_page
 from eip_mcp_v3.config import Settings
 from eip_mcp_v3.v4.server import create_v4_server
 
 
-async def _call(detail, *, budget=40000, **arguments):
+async def _call(detail, *, budget=40000, payload=None, **arguments):
     api = AsyncMock()
-    api.get.return_value = detail
     server = create_v4_server(Settings("https://example.invalid", max_output_chars=budget), api)
     tool = "list_evidence" if "family" in arguments else "get_advisory"
     arguments.setdefault("identifier", detail["identifier"])
+    if tool == "list_evidence":
+        endpoint = "evidence"
+        params = {"family": arguments["family"], "limit": arguments.get("limit", 5)}
+        if payload is None:
+            payload = evidence_page(detail, **params)
+    else:
+        endpoint = "brief"
+        params = {"include": arguments.get("include", list(FIELDS))}
+        if payload is None:
+            payload = brief(detail, [g for g in params["include"] if g in FIELDS])
+    api.get.return_value = payload
     wire = await server.call_tool(tool, arguments)
     assert len(wire.model_dump_json()) <= budget
     result = wire.structured_content
@@ -23,7 +34,7 @@ async def _call(detail, *, budget=40000, **arguments):
         api.get.assert_not_called()
     else:
         identifier = arguments["identifier"].upper()
-        api.get.assert_awaited_once_with(f"/api/v1/vulnerabilities/{identifier}")
+        api.get.assert_awaited_once_with(f"/api/v1/vulnerabilities/{identifier}/{endpoint}", params)
     return result, wire.content[0].text
 
 
@@ -150,7 +161,7 @@ async def test_review_labels_and_source_urls_travel_with_each_claim(research):
         assert all(url in line for url in claim["source_urls"])
 
 
-async def test_api_and_mcp_prefixes(log4shell):
+async def test_prefix_reports_only_received_rows_and_withholds_api_cursor(log4shell):
     refs = log4shell["references"]
     refs.update(total=263, truncated=True)
     result, _ = await _call(log4shell, family="references")
@@ -159,17 +170,18 @@ async def test_api_and_mcp_prefixes(log4shell):
         "mode": "prefix",
         "total": refs["total"],
         "represented": 5,
-        "received": len(refs["items"]),
+        "received": 5,
         "has_more": True,
         "next_cursor": None,
     }
     assert [i["content"] for i in result["data"]["items"]] == [
         item["data"] for item in refs["items"][:5]
     ]
-    assert [o["reason"] for o in result["omissions"]] == ["api_prefix", "mcp_limit"]
-    assert "Retry" in result["omissions"][-1]["recovery"]
+    assert [o["reason"] for o in result["omissions"]] == ["mcp_limit"]
+    assert result["read"]["revision"] == REVISION and TOKEN not in str(result)
+    assert "mode='page', limit=5" in result["omissions"][-1]["recovery"]
     result, _ = await _call(log4shell, family="references", limit=25)
-    assert "maximum prefix" in result["omissions"][-1]["recovery"]
+    assert "mode='page', limit=25" in result["omissions"][-1]["recovery"]
 
 
 async def test_affected_prefix_preserves_one_statement_and_opaque_nested_json(research):
@@ -185,7 +197,7 @@ async def test_affected_prefix_preserves_one_statement_and_opaque_nested_json(re
     assert result["data"]["items"] == [{"content": item["data"], "refs": ["s1"]}]
     assert result["sources"][0]["pointer"] == item["pointer"]
     assert result["data"]["page"]["next_cursor"] is None
-    assert {o["reason"] for o in result["omissions"]} == {"api_prefix", "mcp_limit"}
+    assert {o["reason"] for o in result["omissions"]} == {"mcp_limit"}
     assert "mode='page'" in text and "No ranges or versions keys" in text
     assert "vendor see structured content" in text and "vendor absent" not in text
     assert "defaultStatus" in text and item["data"]["product"] in text
@@ -236,6 +248,14 @@ async def test_oversize_single_section_has_no_smaller_selection(research):
     assert "fewer sections" not in text
 
 
+async def test_shared_input_field_can_still_shrink_on_output_overflow(research):
+    research["exploitation"]["cisa_kev"]["provenance"]["pointer"] = "x" * 5000
+    result, text = await _call(research, include=["signals", "inventory"], budget=4096)
+    assert result["state"] == "too_large" and "fewer sections" in text
+    smaller, _ = await _call(research, include=["inventory"], budget=4096)
+    assert smaller["state"] == "ok"
+
+
 async def test_empty_missing_and_oversized_are_distinct(log4shell, research):
     result, _ = await _call(log4shell, family="research")
     assert result["state"] == "empty"
@@ -250,7 +270,12 @@ async def test_empty_missing_and_oversized_are_distinct(log4shell, research):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda d: d["references"].update(total=0),
+        lambda d: d["available"].update(references=-1),
+        lambda d: d["available"].update(references=True),
+        lambda d: d["available"].pop("research_resources"),
+        lambda d: d["available"].update(lifecycle=0),
+        lambda d: d["lifecycle"].update(truncated=True),
+        lambda d: d.pop("available"),
         lambda d: d["description"]["provenance"].update(pointer=None),
         lambda d: d["cvss"].update(score="1.0"),
         lambda d: d["exploitation"]["cisa_kev"].update(listed=False),
@@ -261,8 +286,9 @@ async def test_empty_missing_and_oversized_are_distinct(log4shell, research):
     ],
 )
 async def test_malformed_advisory(research, change):
-    change(research)
-    result, _ = await _call(research)
+    payload = brief(research)
+    change(payload)
+    result, _ = await _call(research, payload=payload)
     assert result["state"] == "unavailable"
 
 
@@ -309,10 +335,11 @@ async def test_oversized_prefix_shrinks_at_whole_resource_boundaries(research):
     assert result["state"] == "partial"
     data = result["data"]
     n = data["page"]["represented"]
-    assert 1 <= n < 5 and data["page"]["received"] == 6
+    assert 1 <= n < 5 and data["page"]["received"] == 5
     assert len(result["sources"]) == len(data["items"]) == n
     assert data["page"]["next_cursor"] is None
     assert [o["reason"] for o in result["omissions"]] == ["mcp_budget", "mcp_limit"]
+    assert text.count("mode='page'") == 1 and "mode='page', limit=1" in text
     assert "Retry" not in text and f"[s{n + 1}]" not in text
     for item in data["items"]:
         assert len(item["content"]["claims"]) == len(collection["items"][0]["claims"])
@@ -333,9 +360,9 @@ async def test_smaller_limit_can_free_space_for_the_first_row(research):
     # At the boundary, a second omission notice can cost more than the remaining space.
     collection = research["research_resources"]
     collection.update(items=collection["items"] * 4, total=4)
-    wide, _ = await _call(research, family="research", limit=3, budget=12300)
+    wide, _ = await _call(research, family="research", limit=3, budget=12400)
     assert wide["state"] == "too_large" and "limit 1" in wide["issue"]["recovery"]
-    narrow, _ = await _call(research, family="research", limit=1, budget=12300)
+    narrow, _ = await _call(research, family="research", limit=1, budget=12400)
     assert narrow["state"] == "partial" and narrow["data"]["page"]["represented"] == 1
 
 

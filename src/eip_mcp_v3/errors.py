@@ -21,3 +21,7 @@ class ApiInvalidRequest(ApiError):
 
 class ApiUnavailable(ApiError):
     """The API, its read model, or a subsystem is unavailable."""
+
+
+class ApiResponseTooLarge(ApiUnavailable):
+    """The API response exceeded the adapter's hard input limit."""

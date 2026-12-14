@@ -21,11 +21,18 @@ async def _call(live, tool, **arguments):
     assert len(result.model_dump_json()) <= DEFAULT_MAX_OUTPUT_CHARS
     assert out["read"]["consistency"] == "single_read"
     ((path, params, raw),) = api.reads
-    assert not params
-    if "identifier" in arguments:
-        assert path == "/api/v1/vulnerabilities/" + arguments["identifier"].upper()
+    if tool == "get_statistics":
+        assert path == "/api/v1/statistics/trends" and not params
     else:
-        assert path == "/api/v1/statistics/trends"
+        base = "/api/v1/vulnerabilities/" + arguments["identifier"].upper()
+        if tool == "get_advisory":
+            assert path == base + "/brief"
+            assert params == {"include": out["applied"]["include"]}
+            assert raw["available"] == out["data"]["available"]
+        else:
+            assert path == base + "/evidence"
+            assert params == {"family": arguments["family"], "limit": arguments["limit"]}
+            assert out["read"]["revision"] == raw["revision"]
     return raw, out, result.content[0].text
 
 
@@ -68,7 +75,7 @@ async def test_alias_summary_and_provenance(v4_live):
     assert data["identifier"] == raw["identifier"] == "CVE-2025-0282"
     assert data["identifiers"] == raw["identifiers"]
     assert data["canonical"] == "/vuln/" + raw["identifier"] and data["canonical"] in text
-    assert data["available"]["references"] == raw["references"]["total"]
+    assert "references" not in raw and "exploitation" not in raw
     for field in ("title", "description", "published", "tracked_since"):
         fact = data["summary"][field]
         if raw[field] is None:
@@ -98,35 +105,46 @@ async def test_rejected_lifecycle_preserves_source_reasons(v4_live):
         assert all(inline(r["value"]) in text for r in row["reasons"])
 
 
-async def test_affected_prefix_keeps_detail_boundaries(v4_live):
+@pytest.mark.parametrize("include", [None, ["summary"], ["assessments", "signals"]])
+async def test_large_advisory_uses_selected_sections(v4_live, include):
+    # The full detail for this advisory exceeded the HTTP client input limit.
+    args = {} if include is None else {"include": include}
+    raw, out, _ = await _call(v4_live, "get_advisory", identifier="CVE-2026-109618", **args)
+    data = out["data"]
+    assert data["identifier"] == raw["identifier"] == "CVE-2026-109618"
+    assert len(data["available"]) == 12 and data["available"]["references"] > 0
+    assert not ({"pocs", "docker_labs", "references", "artifacts"} & raw.keys())
+    for group in ("summary", "assessments", "signals", "lifecycle", "inventory"):
+        assert (data[group] is not None) == (include is None or group in include)
+
+
+async def test_affected_prefix_keeps_statement_boundaries(v4_live):
     raw, out, text = await _call(
         v4_live, "list_evidence", identifier="CVE-2024-46886", family="affected", limit=5
     )
-    collection = raw["affected"]
     page = out["data"]["page"]
-    assert out["state"] == "partial" and collection["truncated"]
-    assert page["total"] == collection["total"] > page["received"] == len(collection["items"])
+    assert out["state"] == "partial" and raw["next_cursor"]
+    assert page["total"] == raw["total"] > page["received"] == len(raw["items"])
     assert page["represented"] == 5 and page["next_cursor"] is None
-    assert {o["reason"] for o in out["omissions"]} == {"api_prefix", "mcp_limit"}
-    for row, original in zip(out["data"]["items"], collection["items"][:5], strict=True):
+    assert {o["reason"] for o in out["omissions"]} == {"mcp_limit"}
+    for row, original in zip(out["data"]["items"], raw["items"][:5], strict=True):
         assert row["content"] == original["data"]
         _citation(out, text, row["refs"], {k: v for k, v in original.items() if k != "data"})
 
 
 @pytest.mark.parametrize(
-    "identifier, family, field",
+    "identifier, family",
     [
-        ("CVE-2021-44228", "references", "references"),
-        ("CVE-2026-15409", "research", "research_resources"),
+        ("CVE-2021-44228", "references"),
+        ("CVE-2026-15409", "research"),
     ],
 )
-async def test_evidence_prefix_preserves_whole_cited_rows(v4_live, identifier, family, field):
+async def test_evidence_prefix_preserves_whole_cited_rows(v4_live, identifier, family):
     limit = 5
     raw, out, text = await _call(
         v4_live, "list_evidence", identifier=identifier, family=family, limit=limit
     )
-    collection = raw[field]
-    received = len(collection["items"])
+    received = len(raw["items"])
     rows = out["data"]["items"]
     n = len(rows)
     assert out["state"] == "partial"
@@ -135,18 +153,18 @@ async def test_evidence_prefix_preserves_whole_cited_rows(v4_live, identifier, f
         "mode": "prefix",
         "received": received,
         "represented": n,
-        "total": collection["total"],
+        "total": raw["total"],
         "has_more": True,
         "next_cursor": None,
     }
     omitted = {o["reason"] for o in out["omissions"]}
-    assert ("api_prefix" in omitted) == collection["truncated"]
+    assert ("mcp_limit" in omitted) == bool(raw["next_cursor"])
     if family == "references":
-        assert collection["total"] > 25 and n == limit and "mcp_limit" in omitted
+        assert raw["total"] > 25 and n == limit and "mcp_limit" in omitted
     else:
         assert n < min(received, limit) and "mcp_budget" in omitted
         assert any(row["content"]["claims"] for row in rows)
-    for row, source in zip(rows, collection["items"][:n], strict=True):
+    for row, source in zip(rows, raw["items"][:n], strict=True):
         if family == "references":
             assert row["content"] == source["data"]
             origin = {k: v for k, v in source.items() if k != "data"}

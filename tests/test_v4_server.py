@@ -13,6 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 
+from advisory_payloads import brief, evidence_page
 from eip_mcp_v3 import __main__ as cli
 from eip_mcp_v3.api_client import EipApiClient
 from eip_mcp_v3.config import Settings
@@ -204,7 +205,13 @@ async def test_same_catalog_and_validation_on_stdio_and_stateless_http(
     # This recording predates the attribution field now required by the API.
     for row in search_kev["items"]:
         row["title_source"] = "example"
-    api.get.side_effect = [trends, search_kev, research, research, advisory_counts]
+    api.get.side_effect = [
+        trends,
+        search_kev,
+        brief(research),
+        evidence_page(research, "research"),
+        advisory_counts,
+    ]
     api.post.side_effect = [payload for payload, _ in batch_cases.values()]
     pilot = server.create_v4_server(SETTINGS, api)
     cli._refuse_slash_redirects(pilot)

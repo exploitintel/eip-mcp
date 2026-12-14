@@ -128,15 +128,18 @@ Use `compare_advisories` to select facts for distinct advisories in one
 database snapshot. Both require an API supporting `POST /api/v1/advisory-summaries`.
 Each call preserves the input order, aliases, duplicates and unresolved cases.
 
-For a complete bibliography, use `list_evidence` with `mode="page"` on a
-server exposing the advisory evidence endpoint. Follow the returned cursor
-one page at a time and restart if the revision changes. The default prefix
-continues to work with the existing detail endpoint.
+The API must support `GET /api/v1/vulnerabilities/{identifier}/brief` for
+`get_advisory` and `GET /api/v1/vulnerabilities/{identifier}/evidence` for
+both modes of `list_evidence`. A brief includes collection totals without
+fetching all linked records. Use `include` to select sections at the API.
+The default evidence prefix requests just the first page and has no cursor.
+For a complete bibliography, start with `mode="page"`, follow the returned
+cursor one page at a time and restart if the revision changes.
 
 Use `list_evidence` with `family="affected"` to inspect each published
 product or package statement with its own version data and source pointer.
 Use `mode="page"` on an API supporting this family to continue beyond the
-detail prefix.
+initial prefix.
 
 Use `list_evidence` with `family="score_claims"` and `mode="page"` to
 compare provider CVSS claims. Each page includes the API's selection rule.
