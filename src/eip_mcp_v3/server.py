@@ -6,10 +6,12 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from mcp.server import MCPServer
 from mcp.server.caching import CacheHint
-from mcp.types import CallToolResult, ToolAnnotations
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import BeforeValidator, Field, ValidationError, WrapValidator
 
 from . import __version__, prompts, tools
@@ -17,8 +19,9 @@ from . import format as fmt
 from .api_client import EipApiClient
 from .config import Settings
 from .declared_arguments import enforce_declared_arguments
+from .errors import ApiError, ApiInvalidRequest, ApiNotFound, ApiResponseTooLarge, ApiUnavailable
 from .structured import StructuredResult, call_tool_result
-from .text import CONTAINMENT_RULE
+from .text import CONTAINMENT_RULE, inline
 from .tools import EipTools
 
 McpResult = Annotated[CallToolResult, StructuredResult]
@@ -93,18 +96,55 @@ CACHE_HINTS = {
 
 
 class ToolArgumentError(Exception):
-    """A rejected enum argument, phrased for the caller rather than for a framework.
+    """A caller-facing refusal from a Pydantic validator.
 
-    Deliberately not a ``ValueError``: Pydantic turns ``ValueError`` raised inside a
-    validator into a ``ValidationError``, and the SDK renders that verbatim -
-    ``1 validation error for search_exploitsArguments`` plus the error taxonomy and
-    a version-pinned ``errors.pydantic.dev`` URL. Every other rejection this server
-    makes is one plain sentence naming the parameter and its accepted values; a
-    caller had no way to tell that the two came from the same server. Pydantic
-    propagates any other exception type untouched, and the SDK wraps it as
-    ``Error executing tool <name>: <message>`` - the same shape the hand-written
-    checks in ``tools.py`` already produce.
+    ValueError would become a ValidationError containing framework details
+    and the original input. This type reaches the SDK wrapper intact.
     """
+
+
+def _api_message(error: ApiError, origin: str) -> str:
+    """Keep recovery guidance without forwarding transport or upstream exceptions."""
+    if isinstance(error, ApiNotFound):
+        return "The EIP API returned 404 (not found). Check the API route or identifier."
+    if isinstance(error, ApiInvalidRequest):
+        if "cursor" in str(error).casefold():
+            return (
+                "Use only the previous page's next_cursor and repeat every other "
+                "argument, including limit, unchanged."
+            )
+        return "The EIP API declined these arguments. Check the supplied values."
+    if isinstance(error, ApiResponseTooLarge):
+        return "The EIP API response exceeded the input size limit."
+    if isinstance(error, ApiUnavailable):
+        return f"The EIP API at {origin} is unavailable. Retry later."
+    return "The EIP API could not complete this request."
+
+
+class _V3Server(MCPServer):
+    def __init__(self, api_base_url: str, **kwargs: Any) -> None:
+        super().__init__("eip-research", **kwargs)
+        # Preserve the connection diagnostic without reflecting an exception,
+        # credentials, proxy path or query string into the response.
+        url = urlsplit(api_base_url)
+        self._api_origin = inline(f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}", max_len=200)
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Any = None
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError as exc:
+            # The SDK preserves the original exception as the direct cause.
+            # Only EIP's explicit refusals carry text intended for clients.
+            cause = exc.__cause__
+            if isinstance(cause, (ToolArgumentError, tools.RejectedArgument)):
+                message = str(cause)
+            elif isinstance(cause, ApiError):
+                message = _api_message(cause, self._api_origin)
+            else:
+                raise
+            raise ToolError(f"Error executing tool {name}: {message}") from None
 
 
 def _one_of(
@@ -382,7 +422,7 @@ def create_mcp_server(settings: Settings, tools: EipTools | None = None) -> MCPS
         api = tools
 
     try:
-        return _build_server(api, owned_client)
+        return _build_server(api, owned_client, settings.api_base_url)
     except BaseException:
         # Construction failed, so this server will never run and its lifespan -
         # the only thing that would ever have closed the pool - will never
@@ -392,7 +432,7 @@ def create_mcp_server(settings: Settings, tools: EipTools | None = None) -> MCPS
         raise
 
 
-def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer:
+def _build_server(api: EipTools, owned_client: EipApiClient | None, api_base_url: str) -> MCPServer:
     """Register every surface on a fresh MCPServer."""
 
     @asynccontextmanager
@@ -405,8 +445,8 @@ def _build_server(api: EipTools, owned_client: EipApiClient | None) -> MCPServer
             if owned_client is not None:
                 await owned_client.aclose()
 
-    server = MCPServer(
-        "eip-research",
+    server = _V3Server(
+        api_base_url,
         title="Exploit Intelligence Platform - research",
         version=__version__,
         instructions=SERVER_INSTRUCTIONS,

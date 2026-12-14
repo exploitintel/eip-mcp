@@ -79,10 +79,11 @@ Its only dependency on EIP is the public HTTP API contract.
 
 ## Protocol
 
-MCP spec `2026-07-28`, SDK `mcp>=2.0.0,<2.1`; 2.1.0 stopped propagating
-messages raised during argument validation, and lifting the pin needs the
-refusals moved out of the Pydantic validators into the tool bodies. Use `MCPServer`; `FastMCP` does not exist
-in v2. `ToolAnnotations` fields are snake_case.
+MCP spec `2026-07-28`, SDK `mcp>=2.2.0,<2.4`. Use `MCPServer` and snake_case
+`ToolAnnotations` fields. V3 preserves only explicit EIP argument refusals
+from the direct cause of `UnexpectedToolError`. Map API failures to safe
+recovery messages. Keep unexpected failures masked. Check both profiles'
+published schemas, refusals and HTTP handoffs when changing SDK minors.
 
 `--transport` accepts `stdio` (the default, and what is registered in users' MCP
 configurations) and `streamable-http`. stdio's `run` call takes no transport
