@@ -141,6 +141,9 @@ The brief gives a short guide to these follow-ups when space permits.
 Follow a claim with `list_evidence`. Choose `affected` for product and
 package statements, `research` for reviewed resources, `references`
 for source records or `score_claims` for individual provider CVSS claims.
+Each reviewed article shows its title, publication day when available
+and source marker together. If the article date is unavailable, leave it
+unknown. The advisory may have a different publication date.
 Each research claim keeps its URLs and
 support label (`source_stated`, `reviewer_inferred` or `unresolved`).
 Both modes accept a `limit` of 1 to 25, default 5.
@@ -220,6 +223,8 @@ Order is
 matches can precede text matches. The limit is 1 to 100, default 10.
 Pass `data.page.next_cursor` unchanged with the same arguments, including limit.
 Every returned page represents every API row. There is no inferred total.
+Cite the search result for advisory IDs and publication dates. In ordinary
+search results, a source marker after a title supports only that title.
 
 To look up a reviewed publication, use `search_advisories` with
 `publication_url`. Only `limit` and `cursor` may accompany it. Omit `query`,
@@ -239,7 +244,9 @@ lookup returns `unavailable`. There is no fallback to text search.
 `data.publication_url` is the normalized lookup key. On a match,
 `data.publication` identifies the article and cites its review. Each item
 gives the directly assigned `cve_id`, preferred advisory `identifier`,
-advisory publication time and available attributed title. The API orders
+advisory publication time and available attributed title. In the text,
+the marker after a CVE ID cites its direct assignment to the article.
+The marker after an advisory title cites the title's source. The API orders
 assignments by CVE ID. The exact `data.page.total` counts direct assignments
 visible in public search. A mention in prose or a link from a different
 publication does not qualify. An empty page establishes only that this URL

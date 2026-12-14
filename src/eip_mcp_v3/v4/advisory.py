@@ -587,6 +587,14 @@ class ReviewedPublication(Model):
     author_or_org: Text | None
     published_at: Day | None
 
+    def cited_title(self, key: str) -> str:
+        date = (
+            f"published {span(self.published_at)}"
+            if self.published_at is not None
+            else "publication date unavailable"
+        )
+        return f"{span(self.title)} {date} [{key}]"
+
 
 class _Research(ReviewedPublication):
     subject: Text
@@ -709,7 +717,7 @@ def _research(item: dict[str, Any], sources: list[Source], lines: list[str]) -> 
         or not (source.record_key or "").strip()
     ):
         raise ValueError("Incomplete review identity.")
-    lines.append(f"Reviewed resource {span(resource.title)} [{refs[0]}]")
+    lines.append(f"Reviewed resource {resource.cited_title(refs[0])}")
     for claim in resource.claims:
         urls = ", ".join(span(url) for url in claim.source_urls)
         lines.append(

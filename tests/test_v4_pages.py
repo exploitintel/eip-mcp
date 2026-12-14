@@ -149,6 +149,7 @@ async def test_research_page_retains_all_claims_attribution_and_default_limit(re
     (raw,) = research["research_resources"]["items"]
     (source,) = result["sources"]
     assert item["refs"] == [source["key"]]
+    assert f"published ` {raw['published_at']} ` [{source['key']}]" in text
     assert all(source[k] == v for k, v in raw["provenance"].items())
     assert item["content"] == {
         **{k: v for k, v in raw.items() if k != "provenance"},
