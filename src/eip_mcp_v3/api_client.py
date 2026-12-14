@@ -278,9 +278,11 @@ class EipApiClient:
                         try:
                             body = await self._bounded_body(response)
                         except ApiResponseTooLarge:
-                            if status_code == 429 or status_code >= 500:
-                                raise ApiUnavailable(f"EIP API error ({status_code})") from None
-                            raise
+                            if status_code == 200:
+                                raise
+                            # Discard oversized error bodies. The status still carries
+                            # meaning, but cannot prove a missing advisory or stale page.
+                            body = b""
         except TimeoutError as exc:
             raise ApiUnavailable(
                 f"EIP API exceeded {_number_of_seconds(self._deadline_seconds)} at "

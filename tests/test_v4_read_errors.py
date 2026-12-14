@@ -93,6 +93,19 @@ async def test_input_overflow_suggests_only_possible_reductions(monkeypatch, too
         assert request.url.params["limit"] == str(args.get("limit", 5))
 
 
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [(400, "invalid"), (422, "invalid"), (404, "unavailable"), (409, "unavailable")],
+)
+async def test_oversized_error_preserves_status_without_inferring_missing_or_stale(
+    monkeypatch, status, state
+):
+    monkeypatch.setattr(api_client, "_MAX_RESPONSE_BYTES", CAP)
+    response = _oversized(status, declared=status in {400, 404})
+    _, issue = await _error("list_evidence", CONTINUATION, response, state)
+    assert "smaller limit" not in issue["recovery"]
+
+
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("oversized", [False, True])
 async def test_transient_status_remains_retryable_even_with_large_error_body(
