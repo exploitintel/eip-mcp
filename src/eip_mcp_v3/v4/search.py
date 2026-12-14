@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import unquote, urlsplit
@@ -38,12 +39,22 @@ Sort = Literal["published", "cvss", "epss"]
 Severity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE"]
 
 
+def publication_time(value: Timestamp) -> datetime:
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+def check_publication_time(echo: Timestamp, requested: Timestamp) -> None:
+    instant = datetime.fromisoformat(echo)
+    if instant.utcoffset() != timedelta(0) or instant != publication_time(requested):
+        raise ValueError("Mismatched publication bound.")
+
+
 def _strip(value: object) -> object:
     # Match Python str.strip() at the API boundary, including ASCII separators.
     return value.strip() if isinstance(value, str) else value
 
 
-Name = Annotated[str, Field(min_length=1), BeforeValidator(_strip)]
+Name = Annotated[str, Field(min_length=1, pattern=r"^[^\u0000]+$"), BeforeValidator(_strip)]
 
 
 def _publication_url(value: str) -> str:
@@ -107,6 +118,10 @@ class SearchFilters(Request):
         Annotated[Timestamp, Field(description="Inclusive publication time with a UTC offset.")]
         | None
     ) = None
+    published_before: (
+        Annotated[Timestamp, Field(description="Exclusive publication time with a UTC offset.")]
+        | None
+    ) = None
     cisa_kev: Annotated[bool, Field(json_schema_extra={"const": True})] | None = None
 
     @field_validator("cisa_kev")
@@ -122,6 +137,12 @@ class SearchFilters(Request):
             raise Invalid("A package requires an ecosystem.")
         if self.severity and len(set(self.severity)) != len(self.severity):
             raise Invalid("Each severity may appear only once.")
+        if (
+            self.published_from
+            and self.published_before
+            and (publication_time(self.published_from) >= publication_time(self.published_before))
+        ):
+            raise Invalid("published_before must be later than published_from.")
         return self
 
 
@@ -181,6 +202,31 @@ class _ApiPage(Model):
     items: list[_ApiRow] = Field(max_length=100)
     next_cursor: Cursor | None
     limit: int
+    published_before: Timestamp | None = None
+
+    def check_window(self, filters: SearchFilters) -> None:
+        # Older APIs ignore unknown query parameters. Require an explicit
+        # acknowledgement even when there are no dates on this page to check.
+        start = publication_time(filters.published_from) if filters.published_from else None
+        stop = None
+        if filters.published_before is None:
+            if "published_before" in self.model_fields_set:
+                raise ValueError("Unexpected upper bound.")
+        else:
+            if self.published_before is None:
+                raise ValueError("Missing upper bound.")
+            check_publication_time(self.published_before, filters.published_before)
+            stop = publication_time(filters.published_before)
+        if start is None and stop is None:
+            return
+        for row in self.items:
+            if row.published_at is None:
+                raise ValueError("Undated search result.")
+            published = publication_time(row.published_at)
+            if (stop is not None and published >= stop) or (
+                start is not None and published < start
+            ):
+                raise ValueError("Publication outside the requested interval.")
 
 
 class _DirectRow(_ApiRow):
@@ -243,6 +289,7 @@ class _Assignment(SearchItem):
 class SearchPage(Model):
     visibility: Literal["public_search"] = "public_search"
     sort: Sort | Literal["cve_id"]
+    published_before: Timestamp | None = Field(default=None, exclude_if=lambda v: v is None)
     publication_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
     publication: _Publication | None = Field(default=None, exclude_if=lambda v: v is None)
     items: list[_Assignment | SearchItem]
@@ -265,6 +312,8 @@ def _render(page: SearchPage, sources: list[Source], *, show_titles: bool) -> li
             f"Public advisory search, {len(page.items)} records on this page.",
             f"API sort {span(page.sort)}. Recognized exact identifiers precede text matches.",
         ]
+        if page.published_before:
+            lines.append(f"Published strictly before {span(page.published_before)}.")
     lines.append("Selected publication may be a catalog date.")
     for source in sources:
         if source.source == "eip-title-analysis":
@@ -303,6 +352,7 @@ async def search_advisories(api: EipApiClient, request: SearchRequest) -> Iterab
             params["q"] = params.pop("query")
         params.update(params.pop("filters"))
         upstream = _ApiPage.model_validate(await api.get("/api/v1/vulnerabilities", params))
+        upstream.check_window(request.filters)
     n = len(upstream.items)
     cursor = upstream.next_cursor
     if upstream.limit != request.limit or n > request.limit:
@@ -354,6 +404,7 @@ async def search_advisories(api: EipApiClient, request: SearchRequest) -> Iterab
 
     page = SearchPage(
         sort=lookup.sort if lookup else request.sort,
+        published_before=upstream.published_before if isinstance(upstream, _ApiPage) else None,
         publication=publication,
         publication_url=lookup.publication_url if lookup else None,
         items=items,

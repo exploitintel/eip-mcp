@@ -11,6 +11,7 @@ from eip_mcp_v3.v4.server import create_v4_server
 
 PATH = "/api/v1/vulnerabilities"
 DATE = "2024-06-28T12:00:00.123456-04:00"
+DATE_UTC = "2024-06-28T16:00:00.123456Z"
 
 
 def row(identifier="EX-2", title="Example title", provider="Publisher"):
@@ -45,7 +46,6 @@ async def test_public_page_preserves_scope_order_duplicate_ids_and_attribution()
         "package": "PkgName",
         "cwe": "CWE-123",
         "severity": ["MEDIUM", "LOW"],
-        "published_from": DATE,
         "cisa_kev": True,
     }
     args = {"query": "Widget", "filters": filters, "sort": "cvss", "limit": 4, "cursor": "first"}
@@ -120,6 +120,8 @@ async def test_distinguishes_generated_and_publisher_titles_with_the_same_provid
         {"limit": 101},
         {"query": "  "},
         {"query": "\x1f"},
+        {"query": "query\x00"},
+        {"filters": {"product": "product\x00"}},
         {"filters": {"vendor": "\x1c"}},
         {"filters": {"product": "\x1d"}},
         {"filters": {"ecosystem": "\x1e"}},
@@ -139,7 +141,9 @@ async def test_distinguishes_generated_and_publisher_titles_with_the_same_provid
         {"filters": {"published_from": "2024-02-30T10:00:00Z"}},
         {"filters": {"published_from": "2024-06-01T10:00:00"}},
         {"filters": {"published_from": "2024-06-01T10:00:00+00:70"}},
-        {"filters": {"published_before": DATE}},
+        {"filters": {"published_before": "2024-06-01T10:00:00"}},
+        {"filters": {"published_from": DATE, "published_before": DATE_UTC}},
+        {"filters": {"published_from": DATE, "published_before": "2024-06-28T16:00:00.123455Z"}},
         {"filters": {"with_pocs": True}},
         {"publication_url": "https://example.invalid/", "filters": {}},
     ],
@@ -150,10 +154,57 @@ async def test_invalid_filters_never_broaden_a_read(args):
     assert result["state"] == "invalid"
 
 
+@pytest.mark.parametrize("published", [None, "2024-06-28T16:00:00.123455Z", DATE_UTC])
+async def test_lower_only_search_checks_dates_before_returning_a_cursor(published):
+    response = page(dict(row(), published_at=published), limit=1, cursor="next")
+    get, result, _ = await call(response, {"filters": {"published_from": DATE}, "limit": 1})
+    get.assert_awaited_once_with(PATH, dict(published_from=DATE, limit=1, sort="published"))
+    if published == DATE_UTC:
+        assert result["state"] == "ok" and result["data"]["page"]["next_cursor"] == "next"
+    else:
+        assert result["state"] == "unavailable" and result["data"] is None
+
+
+@pytest.mark.parametrize("lower", [None, "2020-01-01T00:00:00Z", DATE])
+async def test_search_upper_bound_accepts_equal_lower_and_last_microsecond(lower):
+    end = "2024-06-28T16:00:00.123457Z"
+    filters = {"published_before": "2024-06-28T12:00:00.123457-04:00"}
+    if lower:
+        filters["published_from"] = lower
+    response = dict(page(row(), limit=1, cursor="next"), published_before=end)
+    args = {"filters": filters, "limit": 1, "cursor": "first"}
+    get, result, _ = await call(response, args)
+    get.assert_awaited_once_with(PATH, dict(filters, sort="published", limit=1, cursor="first"))
+    assert result["state"] == "ok"
+    assert result["applied"]["filters"] == filters
+    assert result["data"]["published_before"] == end
+    assert result["data"]["items"][0]["published"] == DATE
+    assert result["data"]["page"]["next_cursor"] == "next"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        page(),
+        dict(page(), published_before="2024-07-01T00:00:00Z"),
+        dict(page(row(), limit=1, cursor="next"), published_before=DATE_UTC),
+        dict(page(dict(row(), published_at=None)), published_before=DATE_UTC),
+        dict(page(dict(row(), published_at="2024-05-30T23:59:59Z")), published_before=DATE_UTC),
+    ],
+)
+async def test_search_refuses_unconfirmed_or_violated_date_scope(response):
+    filters = {"published_from": "2024-06-01T00:00:00Z", "published_before": DATE}
+    args = {"filters": filters, "limit": response["limit"]}
+    get, result, _ = await call(response, args)
+    get.assert_awaited_once()
+    assert result["state"] == "unavailable" and result["data"] is None
+
+
 @pytest.mark.parametrize(
     "response",
     [
         {},
+        dict(page(), published_before=DATE_UTC),
         {"items": [], "limit": 10},
         page(limit=9),
         page(*[row()] * 11),

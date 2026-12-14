@@ -53,6 +53,7 @@ _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # programming error in a later task and is refused before a request is built.
 _EVIDENCE_PATH = r"/api/v1/(?:vulnerabilities/[^/]+/evidence|research/advisories)"
 ADVISORY_SUMMARIES_PATH = "/api/v1/advisory-summaries"
+ADVISORY_COUNTS_PATH = "/api/v1/vulnerabilities/counts"
 _ALLOWED_PATHS = tuple(
     re.compile(pattern)
     for pattern in (
@@ -60,6 +61,7 @@ _ALLOWED_PATHS = tuple(
         r"/api/v1/statistics",
         r"/api/v1/statistics/trends",
         r"/api/v1/vulnerabilities",
+        ADVISORY_COUNTS_PATH,
         ADVISORY_SUMMARIES_PATH,
         _EVIDENCE_PATH,
         r"/api/v1/vulnerabilities/[^/]+/stix",
@@ -258,6 +260,8 @@ class EipApiClient:
         is_evidence = re.fullmatch(_EVIDENCE_PATH, path) is not None
         if is_evidence and method != "GET":
             raise ValueError("Evidence pages are GET only")
+        if path == ADVISORY_COUNTS_PATH and method != "GET":
+            raise ValueError("Advisory counts are GET only")
         if path == ADVISORY_SUMMARIES_PATH and method != "POST":
             raise ValueError("Advisory summaries are POST only")
         try:

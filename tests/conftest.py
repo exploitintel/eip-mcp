@@ -69,6 +69,27 @@ def rejected_vuln() -> dict:
 
 
 @pytest.fixture
+def advisory_counts():
+    return {
+        "filters": {
+            "published_from": "2024-01-31T00:00:00Z",
+            "published_before": "2024-02-02T00:00:00Z",
+        },
+        "population": "distinct_public_advisories",
+        "date_basis": "selected_publication",
+        "interval": "[from,before)",
+        "exclusions": ["search_excluded", "undated"],
+        "undated_total": None,
+        "precision": "exact",
+        "group_by": "severity",
+        "groups": [{"key": "HIGH", "count": 3}, {"key": "OTHER", "count": 1}],
+        "missing": 2,
+        "total": 6,
+        "revision": "sha256:" + "abc1" * 16,
+    }
+
+
+@pytest.fixture
 def batch_cases(research, log4shell):
     """Both batch operations over the same recorded identities, scores and totals."""
     first, alias = research["identifiers"]
