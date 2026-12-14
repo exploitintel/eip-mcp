@@ -88,8 +88,16 @@ async def test_public_page_preserves_scope_order_duplicate_ids_and_attribution()
         assert f"[{key}]" in text
     assert text.count("EX-2") == 2
     assert text.count(DATE) == 3
+    assert text.count("Cite the search for IDs and dates.") == 1
+    assert "Source markers on these rows apply only to titles." in text
     assert response["next_cursor"] in text
     assert "not selected" not in text
+
+
+async def test_search_without_titles_does_not_suggest_title_markers():
+    _, result, text = await call(page(row(title=None, provider=None)), {})
+    assert result["state"] == "ok" and result["sources"] == []
+    assert DATE in text and "apply only to titles" not in text
 
 
 async def test_empty_page_is_a_single_read_without_an_invented_total():
@@ -241,6 +249,7 @@ async def test_both_channels_keep_every_identity_and_continuation_under_pressure
         assert raw["published_at"] == item["published"]
     assert text.count(DATE) == 100
     assert "structured result" in text
+    assert "apply only to titles" not in text
     assert result["data"]["page"]["next_cursor"] == token and token in text
     get, _, _ = await call(page(limit=100), dict(args, cursor=f" {token} "))
     get.assert_awaited_once_with(PATH, dict(args, cursor=token))

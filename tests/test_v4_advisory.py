@@ -119,6 +119,19 @@ async def test_signals_inventory_and_lifecycle(research):
         }
 
 
+@pytest.mark.parametrize("day", ["2024-02-29", None])
+async def test_reviewed_article_date_stays_with_its_title_and_source(research, day):
+    article = research["research_resources"]["items"][0]
+    primary = next(s for s in article["sources"] if s["role"] == "research_writeup")
+    article["published_at"] = primary["published_at"] = day
+    result, text = await _call(research, family="research")
+    (item,) = result["data"]["items"]
+    assert item["content"]["published_at"] == day
+    (heading,) = [s for s in text.splitlines() if s.startswith("Reviewed resource ")]
+    assert article["title"] in heading and f"[{item['refs'][0]}]" in heading
+    assert (f"published ` {day} `" if day else "publication date unavailable") in heading
+
+
 async def test_review_labels_and_source_urls_travel_with_each_claim(research):
     resource = research["research_resources"]["items"][0]
     for claim, support in zip(
