@@ -100,6 +100,85 @@ async def test_search_without_titles_does_not_suggest_title_markers():
     assert DATE in text and "apply only to titles" not in text
 
 
+async def test_without_pocs_filters_before_paging_and_exposes_zero_counts():
+    filters = {
+        "published_from": "2026-01-01T00:00:00Z",
+        "severity": ["CRITICAL", "HIGH"],
+        "without_pocs": True,
+    }
+    first = page(
+        dict(row("CVE-2026-1000"), published_at="2026-06-28T12:00:00Z", poc_count=0),
+        dict(row("CVE-2026-1001"), published_at="2026-06-28T12:00:00Z", poc_count=0),
+        limit=2,
+        cursor="second-page",
+    )
+    get, result, text = await call(first, {"filters": filters, "limit": 2})
+    get.assert_awaited_once_with(PATH, dict(filters, sort="published", limit=2))
+    assert result["state"] == "ok"
+    assert result["applied"]["filters"] == filters
+    assert [item["poc_count"] for item in result["data"]["items"]] == [0, 0]
+    assert result["data"]["page"]["next_cursor"] == "second-page"
+    assert "zero EIP-linked PoCs" in text
+
+    second = page(
+        dict(row("CVE-2026-1002"), published_at="2026-06-28T12:00:00Z", poc_count=0),
+        limit=2,
+    )
+    args = {"filters": filters, "limit": 2, "cursor": "second-page"}
+    get, result, text = await call(second, args)
+    get.assert_awaited_once_with(
+        PATH, dict(filters, sort="published", limit=2, cursor="second-page")
+    )
+    assert result["state"] == "ok"
+    assert [item["poc_count"] for item in result["data"]["items"]] == [0]
+    assert result["data"]["page"]["next_cursor"] is None
+    assert "zero EIP-linked PoCs" in text
+
+
+@pytest.mark.parametrize("count", [None, 1, -1, False, True, 0.0, "0"])
+async def test_without_pocs_rejects_unproved_zero_count(count):
+    item = row("CVE-2026-1000")
+    if count is not None:
+        item["poc_count"] = count
+    get, result, _ = await call(
+        page(item, limit=1, cursor="next"),
+        {"filters": {"without_pocs": True}, "limit": 1},
+    )
+    get.assert_awaited_once()
+    assert result["state"] == "unavailable"
+    assert result["data"] is None
+    assert result["sources"] == []
+
+
+async def test_ordinary_search_omits_linked_poc_counts():
+    get, result, text = await call(page(dict(row(), poc_count=3)), {})
+    get.assert_awaited_once_with(PATH, {"sort": "published", "limit": 10})
+    assert result["state"] == "ok"
+    assert "poc_count" not in result["data"]["items"][0]
+    assert "EIP-linked PoCs" not in text
+    get, result, _ = await call(page(dict(row(), poc_count="malformed")), {})
+    get.assert_awaited_once()
+    assert result["state"] == "ok"
+    assert "poc_count" not in result["data"]["items"][0]
+
+
+async def test_false_linked_poc_filter_has_precise_recovery():
+    get, result, _ = await call(page(), {"filters": {"without_pocs": False}})
+    get.assert_not_awaited()
+    assert result["state"] == "invalid"
+    assert result["issue"]["recovery"] == "Omit without_pocs to remove the linked PoC filter."
+
+
+async def test_empty_zero_linked_poc_page_preserves_applied_scope():
+    get, result, text = await call(page(), {"filters": {"without_pocs": True}})
+    get.assert_awaited_once_with(PATH, {"sort": "published", "limit": 10, "without_pocs": True})
+    assert result["state"] == "empty"
+    assert result["applied"]["filters"]["without_pocs"] is True
+    assert result["data"]["items"] == []
+    assert result["data"]["page"]["next_cursor"] is None
+    assert "zero EIP-linked PoCs" in text
+
+
 async def test_empty_page_is_a_single_read_without_an_invented_total():
     get, result, _ = await call(page(), {})
     get.assert_awaited_once_with(PATH, {"sort": "published", "limit": 10})
@@ -153,6 +232,10 @@ async def test_distinguishes_generated_and_publisher_titles_with_the_same_provid
         {"filters": {"published_from": DATE, "published_before": DATE_UTC}},
         {"filters": {"published_from": DATE, "published_before": "2024-06-28T16:00:00.123455Z"}},
         {"filters": {"with_pocs": True}},
+        {"filters": {"without_pocs": False}},
+        {"filters": {"without_pocs": 1}},
+        {"filters": {"without_pocs": "true"}},
+        {"filters": {"without_pocs": None}},
         {"publication_url": "https://example.invalid/", "filters": {}},
     ],
 )

@@ -46,6 +46,10 @@ async def checked_search(live, **args):
     for item, row in zip(data["items"], rows, strict=True):
         assert item["identifier"] == row["identifier"]
         assert item["published"] == row["published_at"]
+        if applied["filters"].get("without_pocs"):
+            assert item["poc_count"] == row["poc_count"] == 0
+        else:
+            assert "poc_count" not in item
         for value in (item["identifier"], item["published"]):
             if value:
                 pos = text.index(value, pos) + len(value)
@@ -102,6 +106,35 @@ async def test_identifier_query_kev_and_inclusive_publication_boundary(v4_live):
             assert hits and hits[0]["identifier"] == query
         else:
             assert sample["entity_id"] not in {r["entity_id"] for r in hits}
+
+
+async def test_zero_linked_pocs_filter_and_continuation(v4_live):
+    filters = {
+        "published_from": "2026-01-01T00:00:00Z",
+        "severity": ["CRITICAL", "HIGH"],
+        "without_pocs": True,
+    }
+    first, cursor = await checked_search(v4_live, filters=filters, limit=10)
+    assert len(first) == 10 and cursor
+    second, following = await checked_search(v4_live, filters=filters, limit=10, cursor=cursor)
+    assert len(second) == 10 and following != cursor
+    assert {row["entity_id"] for row in first}.isdisjoint(row["entity_id"] for row in second)
+    server, api = v4_live
+    before = len(api.reads)
+    detail = await server.call_tool(
+        "get_advisory", {"identifier": first[0]["identifier"], "include": ["summary"]}
+    )
+    assert not detail.is_error
+    assert detail.structured_content["data"]["available"]["pocs"] == 0
+    assert len(api.reads) == before + 1
+
+    with_pocs, _ = await checked_search(v4_live, query="CVE-2021-44228", limit=1)
+    assert with_pocs[0]["identifier"] == "CVE-2021-44228"
+    assert with_pocs[0]["poc_count"] > 0
+    filtered, _ = await checked_search(
+        v4_live, query="CVE-2021-44228", filters={"without_pocs": True}, limit=1
+    )
+    assert all(row["entity_id"] != with_pocs[0]["entity_id"] for row in filtered)
 
 
 async def test_severity_and_weakness_membership(v4_live):

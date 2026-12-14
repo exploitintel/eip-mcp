@@ -46,6 +46,8 @@ async def _catalog(client):
     assert series["properties"]["measure"]["default"] == "cve_publications"
     assert tools[1].input_schema["$defs"]["SearchFilters"]["additionalProperties"] is False
     assert "published_before" in tools[1].input_schema["$defs"]["SearchFilters"]["properties"]
+    assert "without_pocs" in tools[1].input_schema["$defs"]["SearchFilters"]["properties"]
+    assert "without_pocs" not in tools[6].input_schema["$defs"]["CountFilters"]["properties"]
     evidence = tools[3].input_schema
     assert {"affected", "score_claims"} <= set(evidence["properties"]["family"]["enum"])
     assert {"properties": {"family": {"const": "score_claims"}}} in evidence["if"]["anyOf"]

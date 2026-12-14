@@ -116,6 +116,9 @@ interval of up to 366 days. Select severity or UTC month groups if needed.
 The API must support `GET /api/v1/vulnerabilities/counts`. Use the same
 `published_from` and `published_before` filters in `search_advisories` to
 inspect records. The start is inclusive and the end is exclusive.
+For zero EIP-linked PoCs, use `search_advisories` with
+`filters={"without_pocs":true}`. Those search rows include the API's
+`poc_count` for confirmation.
 For monthly CVE publications, call `get_statistics` with no arguments for
 the 12 completed UTC months before the API projection month.
 
