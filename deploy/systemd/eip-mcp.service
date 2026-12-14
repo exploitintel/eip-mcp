@@ -1,6 +1,7 @@
 [Unit]
 Description=EIP v3 MCP research server (streamable HTTP)
 Documentation=file:///opt/eip/eip-mcp/README.md
+Requires=eip-mcp.socket
 Wants=network-online.target eip-server-v3.service
 After=network-online.target eip-server-v3.service
 ConditionPathExists=/etc/eip-v3/eip-mcp.env
@@ -19,16 +20,13 @@ WorkingDirectory=/opt/eip/eip-mcp
 EnvironmentFile=/etc/eip-v3/eip-mcp.env
 UMask=0077
 ExecStartPre=/usr/bin/test -x /opt/eip/eip-mcp/.venv/bin/eip-mcp
-ExecStart=/opt/eip/eip-mcp/.venv/bin/eip-mcp --transport streamable-http --host 127.0.0.1 --port 13003 --path /mcp
+ExecStart=/opt/eip/eip-mcp/.venv/bin/eip-mcp --transport streamable-http --systemd-socket --host 127.0.0.1 --port 13003 --path /mcp
+# Backstop the five-second request drain and ASGI lifespan cleanup.
+TimeoutStopSec=12s
 Restart=on-failure
 RestartSec=3
-# A configuration error is not a transient fault, and restarting through one hides
-# it. `EIP_MCP_ALLOWED_HOSTS` ships empty on purpose (see the env example), so the
-# very first `enable --now` before editing exits 2 - and with a bare
-# `Restart=on-failure` that became an endless silent loop rather than a failure:
-# at 3s spacing only four starts land inside systemd's default 10s window, so the
-# start limiter never tripped and the unit never reached `failed`. Exit 2 is now
-# terminal, and the window is widened so that a genuine crash loop does trip it.
+# A new socket activation can retry a configuration error, but Restart=
+# must not loop on it. StartLimitBurst also caps socket-triggered starts.
 RestartPreventExitStatus=2
 NoNewPrivileges=true
 PrivateTmp=true

@@ -33,7 +33,12 @@ STREAMABLE_HTTP = "streamable-http"
 # that "not given" is distinguishable from "given the default". Under stdio they
 # apply to nothing, and accepting them silently told an operator their flag had
 # taken effect when it had not.
-_HTTP_ONLY_FLAGS = (("--host", "host"), ("--port", "port"), ("--path", "path"))
+_HTTP_ONLY_FLAGS = (
+    ("--host", "host"),
+    ("--port", "port"),
+    ("--path", "path"),
+    ("--systemd-socket", "systemd_socket"),
+)
 
 # Names no resolver routes off-box. `localhost` is here because an operator types
 # it far more often than 127.0.0.1 and it is not an address `ipaddress` can parse.
@@ -72,7 +77,7 @@ def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
             "EIP_MCP_ALLOWED_HOSTS."
         ),
     )
-    # The three below default to None so that `transport_kwargs` can tell an absent
+    # The HTTP flags default to None so that `transport_kwargs` can tell an absent
     # flag from one set to its default value, and refuse them under stdio.
     parser.add_argument(
         "--host",
@@ -92,6 +97,12 @@ def build_parser(*, legacy: bool = False) -> argparse.ArgumentParser:
         "--path",
         default=None,
         help=f"streamable-http only: HTTP path to serve MCP on. Default {DEFAULT_HTTP_PATH}.",
+    )
+    parser.add_argument(
+        "--systemd-socket",
+        action="store_true",
+        default=None,
+        help="streamable-http only: require one systemd listener matching 127.0.0.1 and --port.",
     )
     return parser
 
@@ -131,9 +142,8 @@ def transport_kwargs(args: argparse.Namespace) -> dict[str, Any]:
         "host": host,
         "port": port,
         "streamable_http_path": path,
-        # MCP 2026-07-28 removed protocol sessions, so there is no session state
-        # worth keeping. Stateless also means a restart mid-conversation costs the
-        # client nothing and no proxy needs session affinity.
+        # MCP 2026-07-28 removed protocol sessions. A new process can serve
+        # subsequent requests without proxy affinity.
         "stateless_http": True,
         "transport_security": TransportSecuritySettings(
             # Never disabled. Behind a proxy the Host header carries a name the
@@ -146,7 +156,7 @@ def transport_kwargs(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _reject_http_only_flags(args: argparse.Namespace) -> None:
-    """Refuse ``--host``/``--port``/``--path`` when they cannot possibly apply.
+    """Refuse HTTP options when they cannot possibly apply.
 
     They were accepted and dropped on the floor, so ``--port 13003`` alongside the
     default transport looked like it had configured something. There is no socket
@@ -215,6 +225,11 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
         # Before the server is built, so a misconfigured allowlist costs no
         # connection pool and cannot half-start an endpoint that answers to any Host.
         run_kwargs = transport_kwargs(args)
+        listener = None
+        if args.systemd_socket:
+            from .activation import inherited_listener
+
+            listener = inherited_listener(run_kwargs["host"], run_kwargs["port"])
     except ValueError as exc:
         # The message, never the stack: PoC access tokens live as frame locals
         # elsewhere in this codebase, and a rendered traceback carries them.
@@ -233,7 +248,13 @@ def main(argv: list[str] | None = None, *, legacy: bool = False) -> int:
     if args.transport == STREAMABLE_HTTP:
         _refuse_slash_redirects(server)
     try:
-        server.run(transport=args.transport, **run_kwargs)
+        if listener is None:
+            server.run(transport=args.transport, **run_kwargs)
+        else:
+            from .activation import serve
+
+            with listener:
+                serve(server, listener, **run_kwargs)
     except OSError as exc:
         # A port already bound, or an address the host does not own. Operator
         # error, not a defect, and the same no-traceback rule applies - but a

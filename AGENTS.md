@@ -173,7 +173,7 @@ file manifest. Changing `pyproject.toml` or a packaged document needs
 Do not pin exact pass counts here or in the README. Every commit that adds a test
 invalidates them, they were stale twice in a row, and a stale count is worse than
 none: it teaches the next reader to ignore the line. The invariants above - zero
-failures, and skips confined to the live group plus the one exception
+failures, and skips confined to the live group plus the exceptions
 `CONTRIBUTING.md` names - are what a reader can actually check, and they hold
 across every commit.
 
@@ -206,6 +206,10 @@ Request path: `__main__` parses and configures, `server` registers the surface,
 wraps the result.
 
 - `__main__.py` - CLI entry point. stdio by default, HTTP behind a proxy.
+- `activation.py` - optional systemd HTTP listener and bounded request drain.
+  Keep socket ownership with systemd across service restarts. Preserve SDK
+  Host, Origin and trailing-slash checks and test response bodies through a
+  real restart on Linux. See `docs/self-hosting.md` for first adoption.
 - `v4/` - opt-in research pilot. `server.py` owns discovery and dispatch,
   `result.py` validates shared evidence and size constraints, and the
   search, counts, advisory, batch and statistics modules select and render each answer.

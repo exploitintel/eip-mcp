@@ -1,0 +1,12 @@
+[Unit]
+Description=EIP v4 MCP loopback listener
+ConditionPathExists=/etc/eip-v3/eip-mcp.env
+
+[Socket]
+ListenStream=127.0.0.1:13004
+Accept=no
+FlushPending=no
+Backlog=2048
+
+[Install]
+WantedBy=sockets.target
